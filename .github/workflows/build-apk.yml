@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1101
-                  versionName '11.1'
+                  versionCode 1102
+                  versionName '11.2'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -1766,7 +1766,12 @@ jobs:
                   setContentView(root)
                   window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
-                  bubble(intro(), false)
+                  val saved = if (mode == "chat" && !intent.getBooleanExtra("new", false)) Store.recent(this, 60) else emptyList()
+                  if (saved.isEmpty()) {
+                      bubble(intro(), false)
+                  } else {
+                      for ((r, t) in saved) bubble(t, r == "user")
+                  }
                   if (intent.getBooleanExtra("files", false)) showPlusMenu()
               }
 
@@ -1991,10 +1996,36 @@ jobs:
                       body.setPadding(dp(12), dp(8), dp(12), dp(8))
                       body.visibility = View.GONE
                       head.setOnClickListener {
-                          body.visibility = if (body.visibility == View.GONE) View.VISIBLE else View.GONE
+                          val v = if (body.visibility == View.GONE) View.VISIBLE else View.GONE
+                          body.visibility = v
+                          acts.visibility = v
                       }
                       col.addView(head)
                       col.addView(body)
+                      val acts = LinearLayout(this)
+                      acts.visibility = View.GONE
+                      val cont = Button(this)
+                      cont.text = "Continuar esta conversación"
+                      cont.setTextColor(0xFF04131D.toInt())
+                      cont.setBackgroundColor(0xFF2EC4FF.toInt())
+                      val idx = i
+                      cont.setOnClickListener {
+                          Store.resume(this, idx)
+                          startActivity(android.content.Intent(this, ChatActivity::class.java).putExtra("mode", "chat"))
+                      }
+                      acts.addView(cont, LinearLayout.LayoutParams(0, dp(44), 1f))
+                      val del = Button(this)
+                      del.text = "Borrar"
+                      del.setTextColor(0xFFE8F6FF.toInt())
+                      del.setBackgroundColor(0xFF3A1620.toInt())
+                      del.setOnClickListener {
+                          Store.deleteChat(this, idx)
+                          recreate()
+                      }
+                      val dlp = LinearLayout.LayoutParams(dp(96), dp(44))
+                      dlp.leftMargin = dp(8)
+                      acts.addView(del, dlp)
+                      col.addView(acts)
                   }
                   if (chats.length() > 0) col.addView(button("Borrar todo el historial") { Store.clearChats(this); recreate() })
 
@@ -2043,6 +2074,7 @@ jobs:
               private lateinit var waveL: WaveView
               private lateinit var waveR: WaveView
               private lateinit var status: TextView
+              private lateinit var statusScroll: ScrollView
               private lateinit var online: TextView
               private lateinit var micIcon: IconView
               private lateinit var micBg: GradientDrawable
@@ -2068,10 +2100,10 @@ jobs:
                   t.orientation = LinearLayout.VERTICAL
                   t.gravity = Gravity.CENTER
                   t.background = ChamferBg(Neon.PANEL, Neon.CYAN, dpf(9f), dpf(1.3f))
-                  t.addView(IconView(this, kind), LinearLayout.LayoutParams(dp(40), dp(40)))
+                  t.addView(IconView(this, kind), LinearLayout.LayoutParams(dp(30), dp(30)))
                   val tv = TextView(this)
                   tv.text = label
-                  tv.textSize = 12f
+                  tv.textSize = 11f
                   tv.setTextColor(Neon.TEXT)
                   tv.gravity = Gravity.CENTER
                   tv.setPadding(dp(4), 0, dp(4), 0)
@@ -2150,33 +2182,35 @@ jobs:
 
                   // ---- red neuronal ----
                   neural = NeuralView(this)
-                  root.addView(neural, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+                  root.addView(neural, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.3f))
 
-                  // ---- saludo / estado ----
+                  // ---- saludo fijo + respuestas que se deslizan ----
                   val greetBox = LinearLayout(this)
-                  greetBox.gravity = Gravity.CENTER_VERTICAL
+                  greetBox.orientation = LinearLayout.VERTICAL
                   greetBox.background = ChamferBg(Neon.PANEL, Neon.CYAN, dpf(10f), dpf(1.3f))
-                  greetBox.setPadding(dp(12), dp(6), dp(12), dp(6))
-                  greetBox.addView(IconView(this, "wave"), LinearLayout.LayoutParams(dp(44), dp(44)))
-                  val gcol = LinearLayout(this)
-                  gcol.orientation = LinearLayout.VERTICAL
-                  gcol.setPadding(dp(8), 0, 0, 0)
+                  greetBox.setPadding(dp(14), dp(8), dp(10), dp(8))
+                  val gtop = LinearLayout(this)
+                  gtop.gravity = Gravity.CENTER_VERTICAL
+                  gtop.addView(IconView(this, "wave"), LinearLayout.LayoutParams(dp(34), dp(34)))
                   val greet = TextView(this)
                   greet.text = "Hola, señor 👋"
                   greet.textSize = 19f
                   greet.typeface = Typeface.DEFAULT_BOLD
                   greet.setTextColor(Neon.TEXT)
                   greet.setShadowLayer(dpf(8f), 0f, 0f, Neon.CYAN)
-                  gcol.addView(greet)
+                  greet.setPadding(dp(8), 0, 0, 0)
+                  gtop.addView(greet)
+                  greetBox.addView(gtop, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                  statusScroll = ScrollView(this)
+                  statusScroll.isVerticalScrollBarEnabled = true
                   status = TextView(this)
                   status.text = "¿En qué puedo ayudarle?"
-                  status.textSize = 14f
+                  status.textSize = 15f
                   status.setTextColor(0xFF38E1FF.toInt())
-                  status.maxLines = 3
-                  status.ellipsize = android.text.TextUtils.TruncateAt.END
-                  gcol.addView(status)
-                  greetBox.addView(gcol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                  val glp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                  status.setPadding(0, dp(2), dp(4), dp(2))
+                  statusScroll.addView(status)
+                  greetBox.addView(statusScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+                  val glp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.95f)
                   glp.setMargins(dp(4), dp(4), dp(4), dp(4))
                   root.addView(greetBox, glp)
 
@@ -2186,16 +2220,16 @@ jobs:
                   grid.addView(
                       gridRow(
                           tile("chat", "Nuevo Chat") { openChat("chat", true) },
-                          tile("image", "Generar\nImagen") { openChat("image") },
-                          tile("video", "Generar\nVideo") { openChat("video") }
-                      ), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(80))
+                          tile("image", "Generar\nImagen") { openChat("image", true) },
+                          tile("video", "Generar\nVideo") { openChat("video", true) }
+                      ), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(62))
                   )
                   grid.addView(
                       gridRow(
-                          tile("code", "Generar\nCódigo") { openChat("code") },
-                          tile("tiktok", "Crear\nTikTok") { openChat("tiktok") },
-                          tile("folder", "Archivos") { openChat("chat", false, true) }
-                      ), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(80))
+                          tile("code", "Generar\nCódigo") { openChat("code", true) },
+                          tile("tiktok", "Crear\nTikTok") { openChat("tiktok", true) },
+                          tile("folder", "Archivos") { openChat("chat", true, true) }
+                      ), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(62))
                   )
                   root.addView(grid, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
@@ -2207,7 +2241,7 @@ jobs:
                   gal.background = oval(Neon.PANEL, Neon.CYAN, 2)
                   gal.contentDescription = "Foto"
                   gal.setOnClickListener { showPlusMenu() }
-                  ctl.addView(gal, LinearLayout.LayoutParams(dp(54), dp(54)))
+                  ctl.addView(gal, LinearLayout.LayoutParams(dp(44), dp(44)))
 
                   micIcon = IconView(this, "mic")
                   micBg = oval(Neon.PANEL, Neon.CYAN, 2)
@@ -2217,15 +2251,15 @@ jobs:
                   micIcon.background = micLayers
                   micIcon.contentDescription = "Activar o detener"
                   micIcon.setOnClickListener { toggleService() }
-                  val mlp = LinearLayout.LayoutParams(dp(82), dp(82))
-                  mlp.setMargins(dp(26), 0, dp(26), 0)
+                  val mlp = LinearLayout.LayoutParams(dp(68), dp(68))
+                  mlp.setMargins(dp(22), 0, dp(22), 0)
                   ctl.addView(micIcon, mlp)
 
                   val clip = IconView(this, "clip")
                   clip.background = oval(Neon.PANEL, Neon.CYAN, 2)
                   clip.contentDescription = "Archivo"
                   clip.setOnClickListener { pick("*/*", 12) }
-                  ctl.addView(clip, LinearLayout.LayoutParams(dp(54), dp(54)))
+                  ctl.addView(clip, LinearLayout.LayoutParams(dp(44), dp(44)))
                   root.addView(ctl, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
                   // ---- barra de escritura ----
@@ -2237,7 +2271,7 @@ jobs:
                   input.hint = "Habla o escribe…"
                   input.setHintTextColor(0xFF7FA6BC.toInt())
                   input.setTextColor(Neon.TEXT)
-                  input.textSize = 15f
+                  input.textSize = 17f
                   input.setSingleLine(true)
                   input.gravity = Gravity.CENTER_VERTICAL
                   input.imeOptions = EditorInfo.IME_ACTION_SEND
@@ -2250,12 +2284,12 @@ jobs:
                   waveR = WaveView(this, false)
                   bar.addView(waveL, LinearLayout.LayoutParams(dp(44), dp(30)))
                   input.gravity = Gravity.CENTER
-                  bar.addView(input, LinearLayout.LayoutParams(0, dp(48), 1f))
+                  bar.addView(input, LinearLayout.LayoutParams(0, dp(62), 1f))
                   bar.addView(waveR, LinearLayout.LayoutParams(dp(44), dp(30)))
                   val send = IconView(this, "send")
                   send.contentDescription = "Enviar"
                   send.setOnClickListener { sendText() }
-                  bar.addView(send, LinearLayout.LayoutParams(dp(44), dp(44)))
+                  bar.addView(send, LinearLayout.LayoutParams(dp(50), dp(50)))
                   val blp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                   blp.setMargins(dp(4), dp(2), dp(4), 0)
                   root.addView(bar, blp)
@@ -2276,6 +2310,11 @@ jobs:
 
                   setContentView(frame)
                   window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+              }
+
+              private fun setStatus(t: String) {
+                  status.text = t
+                  if (::statusScroll.isInitialized) statusScroll.scrollTo(0, 0)
               }
 
               private fun applyState(s: String) {
@@ -2330,13 +2369,13 @@ jobs:
                   item("home", "Inicio", true) { }
                   item("chat", "Nuevo Chat") { openChat("chat", true) }
                   item("mic", "Asistente de Voz") { if (!Bus.running) toggleService() }
-                  item("image", "Generar Imagen") { openChat("image") }
-                  item("video", "Generar Video") { openChat("video") }
-                  item("code", "Generar Código") { openChat("code") }
-                  item("tiktok", "Crear TikTok") { openChat("tiktok") }
-                  item("folder", "Archivos") { openChat("chat", false, true) }
+                  item("image", "Generar Imagen") { openChat("image", true) }
+                  item("video", "Generar Video") { openChat("video", true) }
+                  item("code", "Generar Código") { openChat("code", true) }
+                  item("tiktok", "Crear TikTok") { openChat("tiktok", true) }
+                  item("folder", "Archivos") { openChat("chat", true, true) }
                   item("history", "Historial de Conversación") { startActivity(Intent(this, HistoryActivity::class.java)) }
-                  item("bars", "Información en Tiempo Real") { openChat("info") }
+                  item("bars", "Información en Tiempo Real") { openChat("info", true) }
                   item("gear", "Configuración") { startActivity(Intent(this, SettingsActivity::class.java)) }
                   item("about", "Acerca de Cerberus") {
                       AlertDialog.Builder(this)
@@ -2414,11 +2453,11 @@ jobs:
                   super.onResume()
                   Bus.listener = { state, text ->
                       applyState(state)
-                      if (text.isNotEmpty()) status.text = text
+                      if (text.isNotEmpty()) setStatus(text)
                   }
                   val prov = Cfg.provider(this)
                   if (Cfg.key(this, prov).isEmpty() && !Bus.running) {
-                      status.text = "Abra el menú → Configuración y ponga su clave, señor."
+                      setStatus("Abra el menú → Configuración y ponga su clave, señor.")
                   }
                   applyState(if (Bus.running) "listening" else "idle")
                   refreshOnline()
@@ -2444,16 +2483,16 @@ jobs:
                       stopService(Intent(this, CerberusService::class.java))
                       Bus.running = false
                       applyState("idle")
-                      status.text = "Cerberus desactivado."
+                      setStatus("Cerberus desactivado.")
                   } else {
                       if (!hasMic()) {
-                          status.text = "Necesito permisos, señor. Acéptelos."
+                          setStatus("Necesito permisos, señor. Acéptelos.")
                           askPermissions()
                           return
                       }
                       startForegroundService(Intent(this, CerberusService::class.java))
                       Bus.running = true
-                      status.text = "Escuchando… diga \"Cerberus\"."
+                      setStatus("Escuchando… diga \"Cerberus\".")
                   }
                   refreshButton()
               }
@@ -2468,7 +2507,7 @@ jobs:
                       (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
                           .hideSoftInputFromWindow(input.windowToken, 0)
                   } catch (e: Exception) { }
-                  status.text = q
+                  setStatus(q)
                   applyState("thinking")
                   if (Bus.running) {
                       val i = Intent(this, CerberusService::class.java)
@@ -2481,7 +2520,7 @@ jobs:
                           val ans = Actions(app).tryHandle(q) ?: Brain(app).ask(q)
                           runOnUiThread {
                               applyState("idle")
-                              status.text = ans
+                              setStatus(ans)
                           }
                       }.start()
                   }
@@ -2519,7 +2558,7 @@ jobs:
                       i.putExtra(MediaStore.EXTRA_OUTPUT, camUri)
                       startActivityForResult(i, 13)
                   } catch (e: Exception) {
-                      status.text = "No pude abrir la cámara, señor."
+                      setStatus("No pude abrir la cámara, señor.")
                   }
               }
 
@@ -2546,18 +2585,18 @@ jobs:
 
               private fun sendAttachment(uri: Uri, prompt: String) {
                   if (!hasMic()) {
-                      status.text = "Primero necesito permisos, señor."
+                      setStatus("Primero necesito permisos, señor.")
                       askPermissions()
                       return
                   }
-                  status.text = "Leyendo el archivo…"
+                  setStatus("Leyendo el archivo…")
                   applyState("thinking")
                   Thread {
                       val att = Attach.fromUri(this, uri)
                       runOnUiThread {
                           if (att == null) {
                               applyState("idle")
-                              status.text = "No pude leer ese archivo, señor."
+                              setStatus("No pude leer ese archivo, señor.")
                           } else {
                               Attach.stash(this, att)
                               val i = Intent(this, CerberusService::class.java)
@@ -2588,7 +2627,7 @@ jobs:
 
               override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
                   super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-                  status.text = "Permisos procesados. Ya puede activar a Cerberus, señor."
+                  setStatus("Permisos procesados. Ya puede activar a Cerberus, señor.")
               }
           }
           CERBEOF
@@ -3001,7 +3040,7 @@ jobs:
 
               private class Mesh(
                   val x: FloatArray, val y: FloatArray, val z: FloatArray,
-                  val ea: IntArray, val eb: IntArray
+                  val ea: IntArray, val eb: IntArray, val outline: BooleanArray
               )
 
               private fun inside(poly: FloatArray, x: Float, y: Float): Boolean {
@@ -3048,12 +3087,13 @@ jobs:
                           }
                       }
                   }
+                  val outCount = xs.size
                   var tries = 0
-                  while (tries < 9000 && xs.size < 270) {
+                  while (tries < 9000 && xs.size < 340) {
                       tries++
                       val x = rnd.nextFloat()
                       val y = rnd.nextFloat()
-                      if (inside(cere, x, y) || inside(stem, x, y)) addPt(x, y, 0.04f)
+                      if (inside(cere, x, y) || inside(stem, x, y)) addPt(x, y, 0.036f)
                   }
                   val n = xs.size
                   val seen = HashSet<Int>()
@@ -3066,15 +3106,25 @@ jobs:
                           dx * dx + dy * dy
                       }.take(4)
                       for (j in near) {
-                          if (hypot(xs[j] - xs[i], ys[j] - ys[i]) > 0.11f) continue
+                          if (hypot(xs[j] - xs[i], ys[j] - ys[i]) > 0.10f) continue
                           if (seen.add(min(i, j) * n + max(i, j))) {
                               ea.add(i); eb.add(j)
                               ea.add(j); eb.add(i)
                           }
                       }
                   }
-                  return Mesh(xs.toFloatArray(), ys.toFloatArray(), zs.toFloatArray(), ea.toIntArray(), eb.toIntArray())
+                  return Mesh(xs.toFloatArray(), ys.toFloatArray(), zs.toFloatArray(), ea.toIntArray(), eb.toIntArray(), BooleanArray(n) { it < outCount })
               }
+
+              private val folds = arrayOf(
+                  floatArrayOf(0.15f, 0.45f, 0.28f, 0.30f, 0.45f, 0.38f),
+                  floatArrayOf(0.30f, 0.56f, 0.45f, 0.42f, 0.62f, 0.50f),
+                  floatArrayOf(0.42f, 0.20f, 0.60f, 0.28f, 0.76f, 0.22f),
+                  floatArrayOf(0.60f, 0.46f, 0.75f, 0.35f, 0.89f, 0.45f),
+                  floatArrayOf(0.24f, 0.63f, 0.40f, 0.57f, 0.55f, 0.64f),
+                  floatArrayOf(0.56f, 0.62f, 0.70f, 0.54f, 0.83f, 0.62f),
+                  floatArrayOf(0.20f, 0.30f, 0.30f, 0.20f, 0.40f, 0.18f)
+              )
 
               private val mesh = buildMesh()
               private val n = mesh.x.size
@@ -3216,15 +3266,21 @@ jobs:
                   paint.style = Paint.Style.STROKE
                   paint.strokeCap = Paint.Cap.ROUND
                   if (front) {
-                      paint.strokeWidth = dens * 7f
-                      paint.color = alpha(base, 45)
+                      paint.strokeWidth = dens * 16f
+                      paint.color = alpha(base, 40)
                       cv.drawArc(rect, 0f, 180f, false, paint)
-                      paint.strokeWidth = dens * 2.2f
-                      paint.color = alpha(0xFFFFFF, 235)
+                      paint.strokeWidth = dens * 8f
+                      paint.color = alpha(base, 95)
+                      cv.drawArc(rect, 0f, 180f, false, paint)
+                      paint.strokeWidth = dens * 3f
+                      paint.color = alpha(0xFFFFFF, 255)
                       cv.drawArc(rect, 0f, 180f, false, paint)
                   } else {
-                      paint.strokeWidth = dens * 1.2f
-                      paint.color = alpha(base, 110)
+                      paint.strokeWidth = dens * 5f
+                      paint.color = alpha(base, 40)
+                      cv.drawArc(rect, 180f, 180f, false, paint)
+                      paint.strokeWidth = dens * 1.8f
+                      paint.color = alpha(base, 170)
                       cv.drawArc(rect, 180f, 180f, false, paint)
                   }
                   val ex = rx * cos(phi)
@@ -3232,7 +3288,7 @@ jobs:
                   if ((ey > 0f) == front) {
                       paint.style = Paint.Style.FILL
                       paint.color = alpha(base, 90)
-                      cv.drawCircle(ex, ey, dens * 7f, paint)
+                      cv.drawCircle(ex, ey, dens * 10f, paint)
                       paint.color = alpha(0xFFFFFF, 255)
                       cv.drawCircle(ex, ey, dens * 2.6f, paint)
                   }
@@ -3248,14 +3304,14 @@ jobs:
                   val sh = if (state == "thinking") shAmber else shCyan
                   val w = width.toFloat()
                   val h = height.toFloat()
-                  val bw = min(w * 0.74f, h * 0.66f * 1.15f)
+                  val prx = w * 0.42f
+                  val pry = prx * 0.18f
+                  val pcy = h - pry - dens * 13f
+                  val top = h * 0.02f
+                  val bw = min(w * 0.74f, (pcy - pry * 0.2f - top) / 0.92f)
                   val bh = bw * 0.92f
                   val cx = w / 2f
-                  val top = h * 0.03f
                   val cy = top + bh / 2f
-                  val pcy = h * 0.88f
-                  val prx = w * 0.40f
-                  val pry = prx * 0.2f
                   val pulse = 0.5f + 0.5f * sin(tt * 2.2f)
 
                   // --- anillos HUD giratorios detrás del cerebro ---
@@ -3271,8 +3327,8 @@ jobs:
                   }
 
                   // --- resplandor del volumen del cerebro y retroiluminación de la plataforma ---
-                  glowEllipse(cv, cx, cy, bw * 0.66f, bh * 0.62f, if (state == "thinking") shAmber else shBlue, (55 + 120 * energy).toInt())
-                  glowEllipse(cv, cx, pcy, prx * 1.3f, pry * 2.6f, sh, (60 + 80 * pulse + 90 * energy).toInt())
+                  glowEllipse(cv, cx, cy, bw * 0.66f, bh * 0.62f, if (state == "thinking") shAmber else shBlue, (90 + 120 * energy).toInt())
+                  glowEllipse(cv, cx, pcy, prx * 1.4f, pry * 3.0f, sh, (110 + 90 * pulse + 90 * energy).toInt())
 
                   // --- haz de luz ---
                   val beamTop = cy + bh * 0.40f
@@ -3287,7 +3343,7 @@ jobs:
                   paint.style = Paint.Style.FILL
                   paint.color = Color.WHITE
                   paint.shader = LinearGradient(0f, beamTop, 0f, pcy, 0x002EE6FF, alpha(base, 255), Shader.TileMode.CLAMP)
-                  paint.alpha = (70 + 70 * pulse + 70 * energy).toInt().coerceIn(0, 255)
+                  paint.alpha = (120 + 70 * pulse + 60 * energy).toInt().coerceIn(0, 255)
                   cv.drawPath(path, paint)
                   paint.shader = null
 
@@ -3317,16 +3373,19 @@ jobs:
                   rect.set(cx - prx, pcy - pry, cx + prx, pcy + pry)
                   cv.drawOval(rect, paint)
                   paint.style = Paint.Style.STROKE
-                  paint.strokeWidth = dens * 7f
-                  paint.color = alpha(base, 40)
+                  paint.strokeWidth = dens * 12f
+                  paint.color = alpha(base, 45)
                   cv.drawOval(rect, paint)
-                  paint.strokeWidth = dens * 2.2f
-                  paint.color = alpha(base, (170 + 70 * pulse).toInt())
+                  paint.strokeWidth = dens * 6f
+                  paint.color = alpha(base, 85)
+                  cv.drawOval(rect, paint)
+                  paint.strokeWidth = dens * 2.6f
+                  paint.color = alpha(base, (225 + 30 * pulse).toInt())
                   cv.drawOval(rect, paint)
                   for (f in floatArrayOf(0.84f, 0.62f)) {
                       rect.set(cx - prx * f, pcy - pry * f, cx + prx * f, pcy + pry * f)
                       paint.strokeWidth = dens * 1.3f
-                      paint.color = alpha(base, (110 + 60 * energy).toInt())
+                      paint.color = alpha(base, (170 + 60 * energy).toInt())
                       cv.drawOval(rect, paint)
                   }
                   rect.set(cx - prx * 0.73f, pcy - pry * 0.73f, cx + prx * 0.73f, pcy + pry * 0.73f)
@@ -3339,11 +3398,11 @@ jobs:
                   paint.color = 0xFFFFC107.toInt()
                   cv.drawArc(rect, 200f, 26f, false, paint)
                   cv.drawArc(rect, 314f, 26f, false, paint)
-                  glowEllipse(cv, cx, pcy, prx * 0.55f, pry * 0.55f, sh, (130 + 70 * pulse + 80 * energy).toInt())
+                  glowEllipse(cv, cx, pcy, prx * 0.62f, pry * 0.62f, sh, (190 + 50 * pulse + 15 * energy).toInt())
 
                   // --- aro orbital (parte trasera) ---
-                  val orx = bw * 0.68f
-                  val ory = bw * 0.15f
+                  val orx = bw * 0.66f
+                  val ory = bw * 0.14f
                   val ocy = cy + bh * 0.06f
                   val phi = tt * (0.9f + 1.2f * energy)
                   ring(cv, cx, ocy, orx, ory, false, phi, base)
@@ -3365,15 +3424,35 @@ jobs:
                       col[i] = hueColor(i, i % 8 == 0)
                   }
 
+                  // pliegues del cerebro (curvas tenues que dan forma)
                   paint.style = Paint.Style.STROKE
                   paint.strokeCap = Paint.Cap.ROUND
-                  paint.strokeWidth = dens * 0.7f
+                  paint.strokeWidth = dens * 1.4f
+                  paint.color = alpha(base, (45 + 50 * energy).toInt())
+                  val fpath = android.graphics.Path()
+                  for (f in folds) {
+                      fpath.reset()
+                      fpath.moveTo(cx + (f[0] - 0.5f) * cs * bw * breathe, cy + (f[1] - 0.5f) * bh * breathe)
+                      fpath.quadTo(
+                          cx + (f[2] - 0.5f) * cs * bw * breathe, cy + (f[3] - 0.5f) * bh * breathe,
+                          cx + (f[4] - 0.5f) * cs * bw * breathe, cy + (f[5] - 0.5f) * bh * breathe
+                      )
+                      cv.drawPath(fpath, paint)
+                  }
+
+                  paint.strokeWidth = dens * 0.9f
                   var e = 0
                   while (e < ea.size) {
                       val a = ea[e]
                       val b = eb[e]
                       val df = (sd[a] + sd[b]) / 2f
-                      paint.color = alpha(col[a], (28 + 50 * df + 80 * energy).toInt())
+                      if (mesh.outline[a] && mesh.outline[b]) {
+                          paint.strokeWidth = dens * 1.8f
+                          paint.color = alpha(col[a], (150 + 60 * df + 40 * energy).toInt())
+                      } else {
+                          paint.strokeWidth = dens * 0.9f
+                          paint.color = alpha(col[a], (55 + 60 * df + 80 * energy).toInt())
+                      }
                       cv.drawLine(sx[a], sy[a], sx[b], sy[b], paint)
                       e += 2
                   }
@@ -3394,10 +3473,10 @@ jobs:
                       val hub = i % 8 == 0
                       val g = glow[i]
                       val df = sd[i]
-                      val r = dens * (if (hub) 2.3f else 1.3f) * df
-                      paint.color = alpha(col[i], (40 + 110 * g + (if (hub) 40 else 0)).toInt())
+                      val r = dens * (if (hub) 2.8f else 1.7f) * df
+                      paint.color = alpha(col[i], (70 + 110 * g + (if (hub) 50 else 0)).toInt())
                       cv.drawCircle(sx[i], sy[i], r * (2.4f + 2.6f * g), paint)
-                      paint.color = alpha(if (hub) 0xFFFFFF else col[i], (190 + 65 * g).toInt())
+                      paint.color = alpha(if (hub) 0xFFFFFF else col[i], 255)
                       cv.drawCircle(sx[i], sy[i], r + dens * 1.2f * g, paint)
                   }
 
@@ -3897,6 +3976,25 @@ jobs:
                   write(c, "chats.json", all)
               }
 
+              /** Pone una conversación guardada como la activa para seguir en ella. */
+              @Synchronized fun resume(c: Context, idx: Int) {
+                  val all = read(c, "chats.json")
+                  if (idx < 0 || idx >= all.length()) return
+                  val picked = all.getJSONObject(idx)
+                  val out = JSONArray()
+                  for (i in 0 until all.length()) if (i != idx) out.put(all.getJSONObject(i))
+                  picked.put("ts", System.currentTimeMillis())
+                  out.put(picked)
+                  write(c, "chats.json", out)
+              }
+
+              @Synchronized fun deleteChat(c: Context, idx: Int) {
+                  val all = read(c, "chats.json")
+                  val out = JSONArray()
+                  for (i in 0 until all.length()) if (i != idx) out.put(all.getJSONObject(i))
+                  write(c, "chats.json", out)
+              }
+
               @Synchronized fun clearChats(c: Context) = write(c, "chats.json", JSONArray())
 
               // ---------- datos recordados ----------
@@ -4343,10 +4441,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v11.1.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v11.2.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v11.1
-          path: dist/Cerberus-v11.1.apk
+          name: Cerberus-v11.2
+          path: dist/Cerberus-v11.2.apk
