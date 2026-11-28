@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1102
-                  versionName '11.2'
+                  versionCode 1103
+                  versionName '11.3'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -1788,11 +1788,9 @@ jobs:
                   val app = applicationContext
                   val m = mode
                   Thread {
-                      var ans: String? = null
-                      if (m == "chat" && att == null) ans = Actions(app).tryHandle(text)
-                      if (ans == null) ans = Brain(app).ask(text, att, m)
-                      var out: String = ans
-                      if (m == "code") out = out.replace(Regex("```[a-zA-Z0-9+#-]*\\n?"), "").trim()
+                      val local: String? = if (m == "chat" && att == null) Actions(app).tryHandle(text) else null
+                      val ans: String = local ?: Brain(app).ask(text, att, m)
+                      val out: String = if (m == "code") ans.replace(Regex("```[a-zA-Z0-9+#-]*\\n?"), "").trim() else ans
                       runOnUiThread { wait.text = out }
                   }.start()
               }
@@ -1982,6 +1980,8 @@ jobs:
                       lp.topMargin = dp(8)
                       head.layoutParams = lp
 
+                      val acts = LinearLayout(this)
+                      acts.visibility = View.GONE
                       val body = TextView(this)
                       val m = c.optJSONArray("messages")
                       val sb = StringBuilder()
@@ -2002,8 +2002,6 @@ jobs:
                       }
                       col.addView(head)
                       col.addView(body)
-                      val acts = LinearLayout(this)
-                      acts.visibility = View.GONE
                       val cont = Button(this)
                       cont.text = "Continuar esta conversación"
                       cont.setTextColor(0xFF04131D.toInt())
@@ -4441,10 +4439,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v11.2.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v11.3.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v11.2
-          path: dist/Cerberus-v11.2.apk
+          name: Cerberus-v11.3
+          path: dist/Cerberus-v11.3.apk
