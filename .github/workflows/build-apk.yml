@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1202
-                  versionName '12.2'
+                  versionCode 1203
+                  versionName '12.3'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -89,6 +89,8 @@ jobs:
               <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
               <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
               <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-permission android:name="android.permission.READ_CALENDAR" />
+              <uses-permission android:name="android.permission.WRITE_CALENDAR" />
 
               <queries>
                   <intent>
@@ -134,6 +136,10 @@ jobs:
                       android:name=".CerberusService"
                       android:exported="false"
                       android:foregroundServiceType="microphone" />
+
+                  <service
+                      android:name=".CerberusFloat"
+                      android:exported="false" />
 
                   <service
                       android:name=".CerberusAccess"
@@ -812,7 +818,7 @@ jobs:
                   "WhatsApp usa whatsapp_call; para llamadas normales call_contact. Para tareas de varios pasos en una app " +
                   "encadena herramientas: open_app, wait, read_screen para ver qué hay, tap_text, type_text, etc., y verifica " +
                   "con read_screen antes de decir que terminaste. read_screen te muestra botones con sus coordenadas: si el botón que buscas no tiene nombre o tap_text falla, usa tap_xy con esas coordenadas. Si read_screen no muestra lo que necesitas (pantalla vacía, juego, imágenes), usa look_screen para verla como imagen y luego tap_xy con percent=true. Nunca afirmes que hiciste algo si la herramienta devolvió un " +
-                  "fallo: cuéntaselo al señor tal cual. Al terminar cuenta con calidez y algo de detalle qué hiciste y cómo quedó, en dos o tres frases."
+                  "fallo: cuéntaselo al señor tal cual. Para música o videos usa play_media (spotify o youtube). Para fotos usa take_photo; para ver lo que enfoca la cámara usa open_camera y luego look_screen. Para fechas usa calendar_add, calendar_birthday y calendar_list, calculando la fecha exacta con la fecha de hoy. Al terminar cuenta con calidez y algo de detalle qué hiciste y cómo quedó, en dos o tres frases."
 
               private val chatBase = "Eres Cerberus, un asistente personal de inteligencia artificial para Android, " +
                   "creado por CarlosArt. CarlosArt es tu creador y siempre lo sabes. Llamas \"señor\" al usuario solo de vez en cuando, no en cada respuesta. Tus respuestas son desarrolladas y completas, no breves. " +
@@ -1264,6 +1270,402 @@ jobs:
           }
           CERBEOF
           mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusApps.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.app.SearchManager
+          import android.content.Context
+          import android.content.Intent
+          import android.media.AudioManager
+          import android.net.Uri
+          import android.provider.MediaStore
+          import java.net.URLEncoder
+
+          /** Música/video en apps instaladas y cámara. */
+          object CerberusApps {
+
+              private fun has(ctx: Context, pkg: String): Boolean =
+                  try { ctx.packageManager.getPackageInfo(pkg, 0); true } catch (e: Exception) { false }
+
+              private fun playing(ctx: Context): Boolean =
+                  try { (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMusicActive } catch (e: Exception) { false }
+
+              fun play(ctx: Context, app: String, query: String): String {
+                  val a = Actions.norm(app)
+                  val q = query.trim()
+                  if (q.isEmpty()) return "Falta saber qué canción o video reproducir."
+                  try {
+                      if (a.contains("spotify")) {
+                          if (!has(ctx, "com.spotify.music")) return "Spotify no está instalado en este teléfono."
+                          val i = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+                          i.setPackage("com.spotify.music")
+                          i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                          i.putExtra(SearchManager.QUERY, q)
+                          i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          ctx.startActivity(i)
+                          Thread.sleep(4500)
+                          if (playing(ctx)) return "Spotify está reproduciendo \"" + q + "\"."
+                          val acc = CerberusAccess.inst
+                          if (acc != null && acc.clickDesc(listOf("reproducir", "play"), "bottom")) {
+                              Thread.sleep(2500)
+                              if (playing(ctx)) return "Spotify está reproduciendo \"" + q + "\"."
+                          }
+                          return "Abrí Spotify con la búsqueda \"" + q + "\", pero no puedo confirmar que esté sonando. Revisa con read_screen o look_screen."
+                      }
+                      if (a.contains("youtube")) {
+                          if (!has(ctx, "com.google.android.youtube")) return "YouTube no está instalado en este teléfono."
+                          val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + URLEncoder.encode(q, "UTF-8")))
+                          i.setPackage("com.google.android.youtube")
+                          i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          ctx.startActivity(i)
+                          Thread.sleep(4500)
+                          val acc = CerberusAccess.inst ?: return "Abrí los resultados de \"" + q + "\" en YouTube. Sin accesibilidad no puedo pulsar el primer video."
+                          var ok = acc.clickDesc(listOf("reproducir video", "play video"), "top")
+                          if (!ok) {
+                              val dm = ctx.resources.displayMetrics
+                              ok = acc.tapXY(dm.widthPixels * 0.5f, dm.heightPixels * 0.30f)
+                          }
+                          Thread.sleep(4000)
+                          return if (playing(ctx)) "YouTube está reproduciendo el primer resultado de \"" + q + "\"."
+                          else "Abrí YouTube y toqué el primer resultado de \"" + q + "\", pero no puedo confirmar que esté sonando. Revisa con look_screen."
+                      }
+                  } catch (e: Exception) {
+                      return "No pude abrir esa aplicación: " + (e.message ?: "error")
+                  }
+                  return "Para esa app usa open_app y las herramientas de pantalla (read_screen, tap_text, type_text)."
+              }
+
+              fun openCamera(ctx: Context): String = try {
+                  val i = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  ctx.startActivity(i)
+                  "Cámara abierta. Usa look_screen para ver lo que enfoca."
+              } catch (e: Exception) {
+                  "No pude abrir la cámara."
+              }
+
+              fun takePhoto(ctx: Context): String {
+                  val r = openCamera(ctx)
+                  if (!r.startsWith("Cámara")) return r
+                  Thread.sleep(2500)
+                  val acc = CerberusAccess.inst ?: return "Abrí la cámara, pero sin accesibilidad no puedo pulsar el obturador."
+                  var ok = acc.clickDesc(listOf("obturador", "shutter", "tomar foto", "take photo", "capturar", "capture"), "bottom")
+                  var how = "botón del obturador"
+                  if (!ok) {
+                      val dm = ctx.resources.displayMetrics
+                      ok = acc.tapXY(dm.widthPixels * 0.5f, dm.heightPixels * 0.88f)
+                      how = "toque en la zona del obturador (aproximado)"
+                  }
+                  Thread.sleep(1200)
+                  return if (ok) "Pulsé el " + how + ". Confirma con look_screen si la foto se tomó." else "No pude pulsar el obturador."
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusCalendar.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.Manifest
+          import android.content.ContentUris
+          import android.content.ContentValues
+          import android.content.Context
+          import android.content.pm.PackageManager
+          import android.provider.CalendarContract
+          import java.text.SimpleDateFormat
+          import java.util.Calendar
+          import java.util.Locale
+          import java.util.TimeZone
+
+          /** Acceso al calendario del teléfono: anotar eventos, cumpleaños y consultar la agenda. */
+          object CerberusCalendar {
+
+              private const val NOPERM = "Falta el permiso de calendario. Pídale al señor que lo conceda en Ajustes, botón 1."
+
+              fun hasPerm(ctx: Context): Boolean =
+                  ctx.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
+                      ctx.checkSelfPermission(Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
+
+              private fun calId(ctx: Context): Long {
+                  val cur = ctx.contentResolver.query(
+                      CalendarContract.Calendars.CONTENT_URI,
+                      arrayOf(CalendarContract.Calendars._ID, "isPrimary"),
+                      CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL + " >= 500 AND " + CalendarContract.Calendars.VISIBLE + " = 1",
+                      null, null
+                  ) ?: return -1L
+                  var first = -1L
+                  var primary = -1L
+                  cur.use {
+                      while (it.moveToNext()) {
+                          val id = it.getLong(0)
+                          if (first < 0) first = id
+                          if (it.getInt(1) == 1 && primary < 0) primary = id
+                      }
+                  }
+                  return if (primary >= 0) primary else first
+              }
+
+              private fun parse(date: String, time: String): Long? {
+                  return try {
+                      val t = if (time.isBlank()) "09:00" else time.trim()
+                      val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                      f.parse(date.trim() + " " + t)?.time
+                  } catch (e: Exception) {
+                      null
+                  }
+              }
+
+              private fun utcMidnight(y: Int, m: Int, d: Int): Long {
+                  val c = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+                  c.clear()
+                  c.set(y, m, d, 0, 0, 0)
+                  return c.timeInMillis
+              }
+
+              private fun reminder(ctx: Context, eventId: Long, minutes: Int) {
+                  val r = ContentValues()
+                  r.put(CalendarContract.Reminders.EVENT_ID, eventId)
+                  r.put(CalendarContract.Reminders.MINUTES, minutes)
+                  r.put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+                  ctx.contentResolver.insert(CalendarContract.Reminders.CONTENT_URI, r)
+              }
+
+              /** date = yyyy-MM-dd; time = HH:mm (vacío = todo el día). */
+              fun addEvent(ctx: Context, title: String, date: String, time: String, durationMin: Int, reminderMin: Int): String {
+                  if (!hasPerm(ctx)) return NOPERM
+                  if (title.isBlank()) return "Falta el título del evento."
+                  return try {
+                      val id = calId(ctx)
+                      if (id < 0) return "No encontré ningún calendario donde escribir en este teléfono."
+                      val v = ContentValues()
+                      v.put(CalendarContract.Events.CALENDAR_ID, id)
+                      v.put(CalendarContract.Events.TITLE, title.trim())
+                      if (time.isBlank()) {
+                          val p = date.trim().split("-")
+                          if (p.size != 3) return "Fecha inválida, use el formato AAAA-MM-DD."
+                          val s = utcMidnight(p[0].toInt(), p[1].toInt() - 1, p[2].toInt())
+                          v.put(CalendarContract.Events.DTSTART, s)
+                          v.put(CalendarContract.Events.DTEND, s + 86400000L)
+                          v.put(CalendarContract.Events.ALL_DAY, 1)
+                          v.put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
+                      } else {
+                          val s = parse(date, time) ?: return "Fecha u hora inválida (use AAAA-MM-DD y HH:mm)."
+                          v.put(CalendarContract.Events.DTSTART, s)
+                          v.put(CalendarContract.Events.DTEND, s + (if (durationMin > 0) durationMin else 60) * 60000L)
+                          v.put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
+                      }
+                      val uri = ctx.contentResolver.insert(CalendarContract.Events.CONTENT_URI, v) ?: return "No pude guardar el evento."
+                      val eid = ContentUris.parseId(uri)
+                      if (reminderMin >= 0) reminder(ctx, eid, reminderMin)
+                      "Evento guardado en el calendario: " + title.trim() + ", " + date + (if (time.isBlank()) " (todo el día)" else " a las " + time) + "."
+                  } catch (e: Exception) {
+                      "No pude guardar el evento: " + (e.message ?: "error")
+                  }
+              }
+
+              /** date = MM-dd o AAAA-MM-dd. Se repite cada año. */
+              fun addBirthday(ctx: Context, name: String, date: String): String {
+                  if (!hasPerm(ctx)) return NOPERM
+                  if (name.isBlank()) return "Falta el nombre."
+                  return try {
+                      val id = calId(ctx)
+                      if (id < 0) return "No encontré ningún calendario donde escribir en este teléfono."
+                      val p = date.trim().split("-").map { it.toInt() }
+                      val y = if (p.size == 3) p[0] else Calendar.getInstance().get(Calendar.YEAR)
+                      val m = if (p.size == 3) p[1] else p[0]
+                      val d = if (p.size == 3) p[2] else p[1]
+                      val s = utcMidnight(y, m - 1, d)
+                      val v = ContentValues()
+                      v.put(CalendarContract.Events.CALENDAR_ID, id)
+                      v.put(CalendarContract.Events.TITLE, "Cumpleaños de " + name.trim())
+                      v.put(CalendarContract.Events.DTSTART, s)
+                      v.put(CalendarContract.Events.DURATION, "P1D")
+                      v.put(CalendarContract.Events.ALL_DAY, 1)
+                      v.put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
+                      v.put(CalendarContract.Events.RRULE, "FREQ=YEARLY")
+                      val uri = ctx.contentResolver.insert(CalendarContract.Events.CONTENT_URI, v) ?: return "No pude guardar el cumpleaños."
+                      reminder(ctx, ContentUris.parseId(uri), 9 * 60)
+                      "Cumpleaños de " + name.trim() + " guardado cada año el " + d + "/" + m + ", con aviso ese día."
+                  } catch (e: Exception) {
+                      "No pude guardar el cumpleaños (use MM-dd o AAAA-MM-dd): " + (e.message ?: "error")
+                  }
+              }
+
+              fun list(ctx: Context, days: Int): String {
+                  if (!hasPerm(ctx)) return NOPERM
+                  return try {
+                      val start = System.currentTimeMillis()
+                      val end = start + (if (days in 1..365) days else 7) * 86400000L
+                      val b = CalendarContract.Instances.CONTENT_URI.buildUpon()
+                      ContentUris.appendId(b, start)
+                      ContentUris.appendId(b, end)
+                      val cur = ctx.contentResolver.query(
+                          b.build(),
+                          arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.ALL_DAY),
+                          null, null, CalendarContract.Instances.BEGIN + " ASC"
+                      ) ?: return "No pude leer el calendario."
+                      val out = ArrayList<String>()
+                      val fd = SimpleDateFormat("EEE d MMM", Locale("es"))
+                      val ft = SimpleDateFormat("EEE d MMM HH:mm", Locale("es"))
+                      cur.use {
+                          while (it.moveToNext() && out.size < 20) {
+                              val allDay = it.getInt(2) == 1
+                              val t = it.getLong(1)
+                              val label = if (allDay) {
+                                  fd.timeZone = TimeZone.getTimeZone("UTC")
+                                  fd.format(t)
+                              } else {
+                                  ft.timeZone = TimeZone.getDefault()
+                                  ft.format(t)
+                              }
+                              out.add(label + ": " + it.getString(0))
+                          }
+                      }
+                      if (out.isEmpty()) "No hay eventos en los próximos " + days + " días." else out.joinToString("\n")
+                  } catch (e: Exception) {
+                      "No pude leer el calendario: " + (e.message ?: "error")
+                  }
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusFloat.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Canvas
+          import android.graphics.Paint
+          import android.graphics.PixelFormat
+          import android.graphics.RadialGradient
+          import android.graphics.Shader
+          import android.os.Build
+          import android.os.IBinder
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.WindowManager
+          import kotlin.math.abs
+          import kotlin.math.sin
+
+          /** Orbe flotante: pequeña pantalla flotante arrastrable; al tocarla Cerberus escucha. */
+          class CerberusFloat : Service() {
+
+              private var wm: WindowManager? = null
+              private var orb: View? = null
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              private class Orb(c: Context) : View(c) {
+                  private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                  private val d = c.resources.displayMetrics.density
+                  override fun onDraw(cv: Canvas) {
+                      val w = width / 2f
+                      val t = System.currentTimeMillis() / 400.0
+                      val lvl = Bus.level.coerceIn(0f, 1f)
+                      val pulse = (0.5 + 0.5 * sin(t)).toFloat()
+                      p.style = Paint.Style.FILL
+                      p.shader = RadialGradient(w, w, w, intArrayOf(0xFF7DF9FF.toInt(), 0xAA2EC4FF.toInt(), 0x002EC4FF), floatArrayOf(0.15f, 0.55f, 1f), Shader.TileMode.CLAMP)
+                      cv.drawCircle(w, w, w * (0.85f + 0.12f * pulse + 0.15f * lvl), p)
+                      p.shader = null
+                      p.color = 0xFF04131D.toInt()
+                      cv.drawCircle(w, w, w * 0.42f, p)
+                      p.style = Paint.Style.STROKE
+                      p.strokeWidth = d * 2f
+                      p.color = 0xFFFFFFFF.toInt()
+                      cv.drawCircle(w, w, w * 0.42f, p)
+                      p.style = Paint.Style.FILL
+                      p.color = 0xFF2EE6FF.toInt()
+                      cv.drawCircle(w, w, w * (0.12f + 0.12f * lvl), p)
+                      postInvalidateDelayed(60)
+                  }
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  if (orb == null) show()
+                  return START_STICKY
+              }
+
+              private fun show() {
+                  if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) { stopSelf(); return }
+                  val m = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  wm = m
+                  val d = resources.displayMetrics.density
+                  val size = (64 * d).toInt()
+                  val lp = WindowManager.LayoutParams(
+                      size, size,
+                      if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  lp.gravity = Gravity.TOP or Gravity.START
+                  lp.x = (resources.displayMetrics.widthPixels - size - 12 * d).toInt()
+                  lp.y = (resources.displayMetrics.heightPixels * 0.35f).toInt()
+                  val v = Orb(this)
+                  var dx = 0f
+                  var dy = 0f
+                  var sx = 0
+                  var sy = 0
+                  var moved = false
+                  v.setOnTouchListener { _, e ->
+                      when (e.action) {
+                          MotionEvent.ACTION_DOWN -> {
+                              dx = e.rawX; dy = e.rawY; sx = lp.x; sy = lp.y; moved = false
+                              true
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              if (abs(e.rawX - dx) > 12 * d || abs(e.rawY - dy) > 12 * d) moved = true
+                              if (moved) {
+                                  lp.x = sx + (e.rawX - dx).toInt()
+                                  lp.y = sy + (e.rawY - dy).toInt()
+                                  try { m.updateViewLayout(v, lp) } catch (x: Exception) { }
+                              }
+                              true
+                          }
+                          MotionEvent.ACTION_UP -> {
+                              if (!moved) tap()
+                              true
+                          }
+                          else -> false
+                      }
+                  }
+                  try {
+                      m.addView(v, lp)
+                      orb = v
+                  } catch (e: Exception) {
+                      stopSelf()
+                  }
+              }
+
+              private fun tap() {
+                  try {
+                      if (Bus.running) {
+                          val i = Intent(this, CerberusService::class.java)
+                          i.action = "WAKE"
+                          startService(i)
+                      } else if (Build.VERSION.SDK_INT >= 26) {
+                          startForegroundService(Intent(this, CerberusService::class.java))
+                      } else {
+                          startService(Intent(this, CerberusService::class.java))
+                      }
+                  } catch (e: Exception) {
+                      try {
+                          val i = Intent(this, MainActivity::class.java)
+                          i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          startActivity(i)
+                      } catch (x: Exception) { }
+                  }
+              }
+
+              override fun onDestroy() {
+                  try { orb?.let { wm?.removeView(it) } } catch (e: Exception) { }
+                  orb = null
+                  super.onDestroy()
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
           cat > app/src/main/java/com/carlosart/cerberus/CerberusGreeting.kt <<'CERBEOF'
           package com.carlosart.cerberus
 
@@ -1319,6 +1721,51 @@ jobs:
                   "dia" -> "Hasta luego, señor. Que tenga un excelente día."
                   "tarde" -> "Hasta luego, señor. Que tenga una excelente tarde."
                   else -> "Hasta luego, señor. Que descanse."
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusHighlight.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.graphics.Typeface
+          import android.text.Spannable
+          import android.text.SpannableString
+          import android.text.style.ForegroundColorSpan
+          import android.text.style.StyleSpan
+
+          /** Colorea el código y los prompts en vez de mostrarlos todo en blanco. */
+          object CerberusHighlight {
+
+              private val kw = Regex("\\b(fun|val|var|class|object|return|if|else|for|while|when|import|package|def|function|const|let|public|private|protected|static|void|int|float|double|boolean|String|true|false|null|None|True|False|new|try|catch|except|finally|from|in|is|as|self|this|async|await|interface|override|data|print|echo|SELECT|FROM|WHERE|INSERT|UPDATE|CREATE|TABLE)\\b")
+              private val num = Regex("\\b\\d+(\\.\\d+)?\\b")
+              private val str = Regex("\"[^\"\\n]*\"|'[^'\\n]*'")
+              private val com = Regex("//[^\\n]*|(?m)^\\s*#[^\\n]*")
+              private val label = Regex("(?m)^\\s*[\\p{L}][\\p{L} ]{1,24}:")
+
+              private fun span(sp: SpannableString, rx: Regex, src: String, color: Int, bold: Boolean = false) {
+                  for (m in rx.findAll(src)) {
+                      sp.setSpan(ForegroundColorSpan(color), m.range.first, m.range.last + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                      if (bold) sp.setSpan(StyleSpan(Typeface.BOLD), m.range.first, m.range.last + 1, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                  }
+              }
+
+              fun code(src: String): CharSequence {
+                  val sp = SpannableString(src)
+                  sp.setSpan(ForegroundColorSpan(0xFFBFEFFF.toInt()), 0, src.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                  span(sp, num, src, 0xFFFFB347.toInt())
+                  span(sp, kw, src, 0xFFC792EA.toInt())
+                  span(sp, str, src, 0xFF8DF0A0.toInt())
+                  span(sp, com, src, 0xFF6C8AA0.toInt())
+                  return sp
+              }
+
+              fun prompt(src: String): CharSequence {
+                  val sp = SpannableString(src)
+                  sp.setSpan(ForegroundColorSpan(0xFF9FE8FF.toInt()), 0, src.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                  span(sp, label, src, 0xFFFFC857.toInt(), true)
+                  span(sp, str, src, 0xFF8DF0A0.toInt())
+                  return sp
               }
           }
           CERBEOF
@@ -1464,6 +1911,15 @@ jobs:
                   if (intent?.action == "ASK_TEXT") {
                       val q = intent.getStringExtra("text") ?: ""
                       if (q.isNotBlank()) main.post { execute(q) }
+                  }
+                  if (intent?.action == "WAKE") {
+                      main.post {
+                          awakeUntil = System.currentTimeMillis() + 10000
+                          if (speaking) interruptSpeech()
+                          beep()
+                          Bus.emit("listening", "Escuchando…")
+                          listen()
+                      }
                   }
                   if (intent?.action == "ASK_ATTACH") {
                       val prompt = intent.getStringExtra("prompt") ?: "Describe esto."
@@ -2503,7 +2959,11 @@ jobs:
                       val ans: String = CerberusPersonality.sparse(local ?: Brain(app).ask(text, att, m))
                       val out: String = if (m == "code") ans.replace(Regex("```[a-zA-Z0-9+#-]*\\n?"), "").trim() else ans
                       runOnUiThread {
-                          wait.text = out
+                          wait.text = when (m) {
+                              "code" -> CerberusHighlight.code(out)
+                              "image", "video" -> CerberusHighlight.prompt(out)
+                              else -> out
+                          }
                           if (CerberusVoice.chatSpeak(this)) speech?.speak(out)
                       }
                   }.start()
@@ -3744,12 +4204,15 @@ jobs:
 
               // contorno del cerebro (vista lateral) y tronco, en coordenadas 0..1
               private val cere = floatArrayOf(
-                  0.06f, 0.52f, 0.08f, 0.38f, 0.15f, 0.25f, 0.27f, 0.14f, 0.42f, 0.08f, 0.58f, 0.07f,
-                  0.73f, 0.11f, 0.85f, 0.20f, 0.93f, 0.33f, 0.95f, 0.46f, 0.92f, 0.58f, 0.85f, 0.66f,
-                  0.86f, 0.74f, 0.78f, 0.82f, 0.66f, 0.84f, 0.60f, 0.78f, 0.52f, 0.72f, 0.40f, 0.70f,
-                  0.28f, 0.72f, 0.17f, 0.68f, 0.09f, 0.62f
+                  0.04f, 0.56f, 0.05f, 0.43f, 0.10f, 0.30f, 0.19f, 0.18f, 0.32f, 0.09f, 0.48f, 0.06f,
+                  0.64f, 0.07f, 0.79f, 0.13f, 0.90f, 0.24f, 0.96f, 0.38f, 0.96f, 0.52f, 0.91f, 0.61f,
+                  0.82f, 0.64f, 0.72f, 0.63f, 0.66f, 0.69f, 0.56f, 0.76f, 0.44f, 0.78f, 0.33f, 0.75f,
+                  0.27f, 0.68f, 0.19f, 0.66f, 0.10f, 0.64f
               )
-              private val stem = floatArrayOf(0.46f, 0.70f, 0.56f, 0.70f, 0.57f, 0.86f, 0.54f, 0.97f, 0.47f, 0.97f, 0.44f, 0.86f)
+              private val cb = floatArrayOf(
+                  0.68f, 0.64f, 0.80f, 0.62f, 0.90f, 0.66f, 0.92f, 0.74f, 0.86f, 0.81f, 0.76f, 0.83f, 0.68f, 0.79f, 0.64f, 0.72f
+              )
+              private val stem = floatArrayOf(0.50f, 0.72f, 0.60f, 0.72f, 0.62f, 0.88f, 0.58f, 0.97f, 0.51f, 0.97f, 0.49f, 0.86f)
 
               private class Mesh(
                   val x: FloatArray, val y: FloatArray, val z: FloatArray,
@@ -3786,7 +4249,7 @@ jobs:
                       ys.add(y)
                       zs.add((rnd.nextFloat() - 0.5f) * 0.5f)
                   }
-                  for (poly in listOf(cere, stem)) {
+                  for (poly in listOf(cere, cb, stem)) {
                       val m = poly.size / 2
                       for (i in 0 until m) {
                           val x1 = poly[2 * i]
@@ -3806,7 +4269,7 @@ jobs:
                       tries++
                       val x = rnd.nextFloat()
                       val y = rnd.nextFloat()
-                      if (inside(cere, x, y) || inside(stem, x, y)) addPt(x, y, 0.036f)
+                      if (inside(cere, x, y) || inside(stem, x, y) || inside(cb, x, y)) addPt(x, y, 0.040f)
                   }
                   val n = xs.size
                   val seen = HashSet<Int>()
@@ -3830,14 +4293,33 @@ jobs:
               }
 
               private val folds = arrayOf(
-                  floatArrayOf(0.15f, 0.45f, 0.28f, 0.30f, 0.45f, 0.38f),
-                  floatArrayOf(0.30f, 0.56f, 0.45f, 0.42f, 0.62f, 0.50f),
-                  floatArrayOf(0.42f, 0.20f, 0.60f, 0.28f, 0.76f, 0.22f),
-                  floatArrayOf(0.60f, 0.46f, 0.75f, 0.35f, 0.89f, 0.45f),
-                  floatArrayOf(0.24f, 0.63f, 0.40f, 0.57f, 0.55f, 0.64f),
-                  floatArrayOf(0.56f, 0.62f, 0.70f, 0.54f, 0.83f, 0.62f),
-                  floatArrayOf(0.20f, 0.30f, 0.30f, 0.20f, 0.40f, 0.18f)
+                  floatArrayOf(0.14f, 0.62f, 0.28f, 0.58f, 0.42f, 0.53f, 0.56f, 0.50f, 0.70f, 0.50f, 0.80f, 0.44f),
+                  floatArrayOf(0.55f, 0.09f, 0.52f, 0.22f, 0.56f, 0.34f, 0.50f, 0.46f, 0.52f, 0.52f),
+                  floatArrayOf(0.09f, 0.46f, 0.17f, 0.36f, 0.26f, 0.40f, 0.34f, 0.28f, 0.44f, 0.30f),
+                  floatArrayOf(0.12f, 0.55f, 0.22f, 0.47f, 0.30f, 0.52f, 0.40f, 0.42f, 0.47f, 0.45f),
+                  floatArrayOf(0.20f, 0.22f, 0.30f, 0.26f, 0.38f, 0.17f, 0.47f, 0.20f),
+                  floatArrayOf(0.60f, 0.16f, 0.68f, 0.24f, 0.76f, 0.17f, 0.86f, 0.26f, 0.90f, 0.34f),
+                  floatArrayOf(0.60f, 0.30f, 0.70f, 0.38f, 0.78f, 0.30f, 0.87f, 0.42f, 0.92f, 0.46f),
+                  floatArrayOf(0.66f, 0.46f, 0.74f, 0.54f, 0.83f, 0.48f, 0.90f, 0.56f),
+                  floatArrayOf(0.30f, 0.68f, 0.40f, 0.62f, 0.50f, 0.68f, 0.60f, 0.60f, 0.68f, 0.60f),
+                  floatArrayOf(0.34f, 0.73f, 0.44f, 0.68f, 0.54f, 0.72f, 0.62f, 0.66f),
+                  floatArrayOf(0.38f, 0.38f, 0.46f, 0.34f, 0.52f, 0.40f),
+                  floatArrayOf(0.68f, 0.68f, 0.78f, 0.65f, 0.88f, 0.69f),
+                  floatArrayOf(0.68f, 0.73f, 0.78f, 0.70f, 0.89f, 0.74f),
+                  floatArrayOf(0.70f, 0.78f, 0.79f, 0.75f, 0.86f, 0.79f)
               )
+
+              private fun polyPath(poly: FloatArray, cx: Float, cy: Float, cs: Float, bw: Float, bh: Float, k: Float): android.graphics.Path {
+                  val pa = android.graphics.Path()
+                  val m = poly.size / 2
+                  for (i in 0 until m) {
+                      val x = cx + (poly[2 * i] - 0.5f) * cs * bw * k
+                      val y = cy + (poly[2 * i + 1] - 0.5f) * bh * k
+                      if (i == 0) pa.moveTo(x, y) else pa.lineTo(x, y)
+                  }
+                  pa.close()
+                  return pa
+              }
 
               private val mesh = buildMesh()
               private val n = mesh.x.size
@@ -4019,7 +4501,7 @@ jobs:
                   val h = height.toFloat()
                   val prx = w * 0.42f
                   val pry = prx * 0.18f
-                  val pcy = h - pry - dens * 13f
+                  val pcy = h - pry - dens * 24f
                   val top = h * 0.02f
                   val bw = min(w * 0.74f, (pcy - pry * 0.2f - top) / 0.92f)
                   val bh = bw * 0.92f
@@ -4072,15 +4554,32 @@ jobs:
                   }
 
                   // --- plataforma ---
-                  val wall = dens * 9f
+                  val wall = dens * 16f
+                  // pared lateral del cilindro (efecto 3D): fondo oscuro + degradado horizontal con brillo
                   paint.style = Paint.Style.FILL
-                  paint.color = 0xFF04101F.toInt()
+                  paint.color = 0xFF020912.toInt()
                   rect.set(cx - prx, pcy - pry + wall, cx + prx, pcy + pry + wall)
                   cv.drawOval(rect, paint)
+                  paint.shader = LinearGradient(
+                      cx - prx, 0f, cx + prx, 0f,
+                      intArrayOf(0xFF03101F.toInt(), 0xFF1B6EA8.toInt(), 0xFF0B3558.toInt(), 0xFF04152A.toInt(), 0xFF03101F.toInt()),
+                      floatArrayOf(0f, 0.28f, 0.5f, 0.78f, 1f), Shader.TileMode.CLAMP
+                  )
+                  cv.drawRect(cx - prx, pcy, cx + prx, pcy + wall, paint)
+                  paint.shader = null
                   paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = dens * 5f
+                  paint.color = alpha(base, 50)
+                  rect.set(cx - prx, pcy - pry + wall, cx + prx, pcy + pry + wall)
+                  cv.drawArc(rect, 0f, 180f, false, paint)
                   paint.strokeWidth = dens * 2f
-                  paint.color = 0xFF0E4A7A.toInt()
-                  cv.drawOval(rect, paint)
+                  paint.color = alpha(base, 220)
+                  cv.drawArc(rect, 0f, 180f, false, paint)
+                  // franjas luminosas en la pared
+                  paint.strokeWidth = dens * 1.2f
+                  paint.color = alpha(0xFFFFFF, 90)
+                  rect.set(cx - prx, pcy - pry + wall * 0.45f, cx + prx, pcy + pry + wall * 0.45f)
+                  cv.drawArc(rect, 8f, 164f, false, paint)
                   paint.style = Paint.Style.FILL
                   paint.color = 0xFF071B33.toInt()
                   rect.set(cx - prx, pcy - pry, cx + prx, pcy + pry)
@@ -4111,7 +4610,32 @@ jobs:
                   paint.color = 0xFFFFC107.toInt()
                   cv.drawArc(rect, 200f, 26f, false, paint)
                   cv.drawArc(rect, 314f, 26f, false, paint)
-                  glowEllipse(cv, cx, pcy, prx * 0.62f, pry * 0.62f, sh, (190 + 50 * pulse + 15 * energy).toInt())
+                  // disco central elevado (segundo nivel)
+                  val lift = dens * 9f
+                  val ir = 0.5f
+                  val icy = pcy - lift
+                  paint.style = Paint.Style.FILL
+                  paint.color = 0xFF03101F.toInt()
+                  rect.set(cx - prx * ir, pcy - pry * ir, cx + prx * ir, pcy + pry * ir)
+                  cv.drawOval(rect, paint)
+                  paint.shader = LinearGradient(
+                      cx - prx * ir, 0f, cx + prx * ir, 0f,
+                      intArrayOf(0xFF04162B.toInt(), 0xFF2A8CC8.toInt(), 0xFF0B3A60.toInt(), 0xFF04162B.toInt()),
+                      floatArrayOf(0f, 0.3f, 0.6f, 1f), Shader.TileMode.CLAMP
+                  )
+                  cv.drawRect(cx - prx * ir, icy, cx + prx * ir, pcy, paint)
+                  paint.shader = null
+                  paint.color = 0xFF0A2744.toInt()
+                  rect.set(cx - prx * ir, icy - pry * ir, cx + prx * ir, icy + pry * ir)
+                  cv.drawOval(rect, paint)
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = dens * 3f
+                  paint.color = alpha(base, 255)
+                  cv.drawOval(rect, paint)
+                  paint.strokeWidth = dens * 8f
+                  paint.color = alpha(base, 60)
+                  cv.drawOval(rect, paint)
+                  glowEllipse(cv, cx, icy, prx * 0.62f, pry * 0.62f, sh, (190 + 50 * pulse + 15 * energy).toInt())
 
                   // --- aro orbital (parte trasera) ---
                   val orx = bw * 0.66f
@@ -4137,19 +4661,48 @@ jobs:
                       col[i] = hueColor(i, i % 8 == 0)
                   }
 
-                  // pliegues del cerebro (curvas tenues que dan forma)
+                  // cuerpo translúcido del cerebro + contorno luminoso (para que se reconozca a simple vista)
+                  val body = polyPath(cere, cx, cy, cs, bw, bh, breathe)
+                  body.addPath(polyPath(cb, cx, cy, cs, bw, bh, breathe))
+                  body.addPath(polyPath(stem, cx, cy, cs, bw, bh, breathe))
+                  paint.style = Paint.Style.FILL
+                  paint.color = Color.WHITE
+                  paint.shader = RadialGradient(
+                      cx, cy - bh * 0.05f, bw * 0.6f,
+                      intArrayOf(alpha(0x3F8CFF, 120), alpha(0x2A4BD8, 70), alpha(0x1A2A9A, 28)), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP
+                  )
+                  cv.drawPath(body, paint)
+                  paint.shader = null
                   paint.style = Paint.Style.STROKE
+                  paint.strokeJoin = Paint.Join.ROUND
+                  paint.strokeWidth = dens * 7f
+                  paint.color = alpha(base, 40)
+                  cv.drawPath(body, paint)
+                  paint.strokeWidth = dens * 2.2f
+                  paint.color = alpha(0xBFF3FF, (200 + 40 * energy).toInt())
+                  cv.drawPath(body, paint)
+
+                  // circunvoluciones (giros y surcos) del cerebro
                   paint.strokeCap = Paint.Cap.ROUND
-                  paint.strokeWidth = dens * 1.4f
-                  paint.color = alpha(base, (45 + 50 * energy).toInt())
                   val fpath = android.graphics.Path()
                   for (f in folds) {
                       fpath.reset()
-                      fpath.moveTo(cx + (f[0] - 0.5f) * cs * bw * breathe, cy + (f[1] - 0.5f) * bh * breathe)
-                      fpath.quadTo(
-                          cx + (f[2] - 0.5f) * cs * bw * breathe, cy + (f[3] - 0.5f) * bh * breathe,
-                          cx + (f[4] - 0.5f) * cs * bw * breathe, cy + (f[5] - 0.5f) * bh * breathe
-                      )
+                      val m = f.size / 2
+                      val k = cs * bw * breathe
+                      fpath.moveTo(cx + (f[0] - 0.5f) * k, cy + (f[1] - 0.5f) * bh * breathe)
+                      for (q in 1 until m - 1) {
+                          val x1 = cx + (f[2 * q] - 0.5f) * k
+                          val y1 = cy + (f[2 * q + 1] - 0.5f) * bh * breathe
+                          val x2 = cx + (f[2 * q + 2] - 0.5f) * k
+                          val y2 = cy + (f[2 * q + 3] - 0.5f) * bh * breathe
+                          fpath.quadTo(x1, y1, (x1 + x2) / 2f, (y1 + y2) / 2f)
+                      }
+                      fpath.lineTo(cx + (f[2 * m - 2] - 0.5f) * k, cy + (f[2 * m - 1] - 0.5f) * bh * breathe)
+                      paint.strokeWidth = dens * 5f
+                      paint.color = alpha(base, 35)
+                      cv.drawPath(fpath, paint)
+                      paint.strokeWidth = dens * 1.7f
+                      paint.color = alpha(0x9FE9FF, (150 + 60 * energy).toInt())
                       cv.drawPath(fpath, paint)
                   }
 
@@ -4436,6 +4989,22 @@ jobs:
                   pe.setText(Cfg.prefs(this).getString("persona", "") ?: "")
                   personaEt = pe
                   col.addView(pe)
+                  col.addView(label("PANTALLA FLOTANTE"))
+                  val orbSw = android.widget.Switch(this)
+                  orbSw.text = "Orbe flotante pequeño (tóquelo para hablarle desde cualquier app)"
+                  orbSw.setTextColor(0xFFB8CCDA.toInt())
+                  orbSw.isChecked = Cfg.prefs(this).getBoolean("orb", false) && Settings.canDrawOverlays(this)
+                  orbSw.setOnCheckedChangeListener { b, on ->
+                      if (on && !Settings.canDrawOverlays(this)) {
+                          b.isChecked = false
+                          testOut.text = "Primero permita mostrar sobre otras apps (botón 2) y vuelva a activar el orbe."
+                          startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                      } else {
+                          Cfg.prefs(this).edit().putBoolean("orb", on).apply()
+                          if (on) startService(Intent(this, CerberusFloat::class.java)) else stopService(Intent(this, CerberusFloat::class.java))
+                      }
+                  }
+                  col.addView(orbSw)
                   voiceUi = CerberusVoiceSettings(this, col)
 
                   col.addView(label("PERMISOS"))
@@ -4552,7 +5121,9 @@ jobs:
                       Manifest.permission.READ_CONTACTS,
                       Manifest.permission.ANSWER_PHONE_CALLS,
                       Manifest.permission.READ_PHONE_STATE,
-                      Manifest.permission.READ_CALL_LOG
+                      Manifest.permission.READ_CALL_LOG,
+                      Manifest.permission.READ_CALENDAR,
+                      Manifest.permission.WRITE_CALENDAR
                   )
                   if (Build.VERSION.SDK_INT >= 33) list.add(Manifest.permission.POST_NOTIFICATIONS)
                   requestPermissions(list.toTypedArray(), 7)
@@ -4731,6 +5302,12 @@ jobs:
                   Def("read_screen", "Ve la pantalla actual: lista cada elemento con su etiqueta, si es botón o texto, y las coordenadas x,y de su centro. Úsala para decidir qué pulsar.", emptyList()),
                   Def("look_screen", "Toma una captura de la pantalla y la analiza con visión. Úsala si read_screen no basta. Devuelve posiciones en porcentaje.", listOf(p("question", "string", "qué quieres saber de la pantalla"))),
                   Def("tap_xy", "Toca la pantalla en unas coordenadas x,y (úsala para iconos sin nombre, con las coordenadas que dio read_screen).", listOf(p("x", "number", "coordenada x"), p("y", "number", "coordenada y"), p("percent", "boolean", "true si x e y son porcentajes (0-100) de la pantalla, como da look_screen", false))),
+                  Def("play_media", "Reproduce una canción o video en Spotify o YouTube buscándolo y pulsando play. Para otras apps usa open_app y las herramientas de pantalla.", listOf(p("app", "string", "spotify o youtube"), p("query", "string", "canción, artista o video a reproducir"))),
+                  Def("open_camera", "Abre la cámara del teléfono. Luego usa look_screen para ver lo que enfoca.", emptyList()),
+                  Def("take_photo", "Abre la cámara y toma una foto pulsando el obturador.", emptyList()),
+                  Def("calendar_add", "Anota un evento o recordatorio en el calendario del teléfono. Calcula la fecha exacta a partir de la fecha de hoy.", listOf(p("title", "string", "título del evento"), p("date", "string", "fecha AAAA-MM-DD"), p("time", "string", "hora HH:mm en 24 h; vacío si es todo el día", false), p("duration_min", "number", "duración en minutos", false), p("reminder_min", "number", "avisar tantos minutos antes", false))),
+                  Def("calendar_birthday", "Guarda un cumpleaños en el calendario, repetido cada año.", listOf(p("name", "string", "nombre de la persona"), p("date", "string", "fecha MM-dd o AAAA-MM-dd"))),
+                  Def("calendar_list", "Lista los próximos eventos del calendario.", listOf(p("days", "number", "cuántos días mirar hacia adelante", false))),
                   Def("wait", "Espera unos segundos a que cargue una pantalla.", listOf(p("seconds", "number", "segundos, de 1 a 6")))
               )
 
@@ -4855,6 +5432,12 @@ jobs:
                               Thread.sleep((s.coerceIn(0.5, 6.0) * 1000).toLong())
                               "Listo."
                           }
+                          "play_media" -> CerberusApps.play(ctx, args.optString("app"), args.optString("query"))
+                          "open_camera" -> CerberusApps.openCamera(ctx)
+                          "take_photo" -> CerberusApps.takePhoto(ctx)
+                          "calendar_add" -> CerberusCalendar.addEvent(ctx, args.optString("title"), args.optString("date"), args.optString("time"), args.optInt("duration_min", 60), args.optInt("reminder_min", 30))
+                          "calendar_birthday" -> CerberusCalendar.addBirthday(ctx, args.optString("name"), args.optString("date"))
+                          "calendar_list" -> CerberusCalendar.list(ctx, args.optInt("days", 7))
                           "web_search" -> Search.web(args.optString("query"))
                           else -> "Herramienta desconocida."
                       }
@@ -5096,10 +5679,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.2.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.3.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12.2
-          path: dist/Cerberus-v12.2.apk
+          name: Cerberus-v12.3
+          path: dist/Cerberus-v12.3.apk
