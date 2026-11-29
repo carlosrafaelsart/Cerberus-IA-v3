@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1103
-                  versionName '11.3'
+                  versionCode 1200
+                  versionName '12'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -236,6 +236,7 @@ jobs:
                       if (Regex("^(no|cancela|cancelar|negativo|detente|para|nada)( |$)").containsMatchIn(t))
                           return "Cancelado, señor."
                   }
+                  CerberusPersonality.quick(raw)?.let { return it }
                   // WhatsApp: primero un intérprete propio (rápido y sin depender de la IA); si no entiende la frase, lo resuelve la IA.
                   if (t.contains("whatsapp") || t.contains("wasap") || t.contains("guasap")) return whatsappLocal(raw.trim(), t)
 
@@ -845,7 +846,7 @@ jobs:
                           "no estés seguro. Resume lo encontrado en 1 a 3 frases."
                   else ""
                   val tl = mode.isEmpty() || mode == "chat" || mode == "info"
-                  return (if (mode.isEmpty()) base else chatBase) + (if (tl) agent else "") + modeHint(mode) + " Fecha y hora actuales: " + now + "." + web + extra
+                  return (if (mode.isEmpty()) base else chatBase) + (if (tl) agent else "") + modeHint(mode) + " Fecha y hora actuales: " + now + "." + CerberusPersonality.guide() + web + extra
               }
 
               private fun post(url: String, headers: Map<String, String>, body: JSONObject): Pair<Int, String> {
@@ -1258,6 +1259,116 @@ jobs:
           }
           CERBEOF
           mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusGreeting.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import java.util.Calendar
+          import java.util.TimeZone
+          import kotlin.random.Random
+
+          /** Saludos y despedidas según la hora local de República Dominicana. */
+          object CerberusGreeting {
+
+              private val zone: TimeZone = TimeZone.getTimeZone("America/Santo_Domingo")
+
+              fun hour(): Int = Calendar.getInstance(zone).get(Calendar.HOUR_OF_DAY)
+
+              /** 05:00–11:59 día · 12:00–18:59 tarde · 19:00–04:59 noche */
+              fun period(h: Int = hour()): String = when {
+                  h in 5..11 -> "dia"
+                  h in 12..18 -> "tarde"
+                  else -> "noche"
+              }
+
+              fun salutation(h: Int = hour()): String = when (period(h)) {
+                  "dia" -> "Buenos días"
+                  "tarde" -> "Buenas tardes"
+                  else -> "Buenas noches"
+              }
+
+              private var lastG = -1
+
+              fun greeting(): String {
+                  val s = salutation()
+                  val tails = listOf(
+                      "¿En qué puedo ayudarle?",
+                      "¿Qué necesita hoy?",
+                      "Estoy a su disposición.",
+                      "¿Cómo puedo ayudarle?"
+                  )
+                  var i = Random.nextInt(tails.size)
+                  if (i == lastG) i = (i + 1) % tails.size
+                  lastG = i
+                  return "$s, señor. " + tails[i]
+              }
+
+              fun farewell(): String = when (period()) {
+                  "dia" -> "Hasta luego, señor. Que tenga un excelente día."
+                  "tarde" -> "Hasta luego, señor. Que tenga una excelente tarde."
+                  else -> "Hasta luego, señor. Que descanse."
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusPersonality.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import java.text.Normalizer
+          import kotlin.random.Random
+
+          /** Personalidad de Cerberus: respuestas rápidas variadas y guía de estilo para la IA. */
+          object CerberusPersonality {
+
+              private val last = HashMap<String, Int>()
+
+              private fun pickVar(key: String, opts: List<String>): String {
+                  var i = Random.nextInt(opts.size)
+                  if (opts.size > 1 && last[key] == i) i = (i + 1) % opts.size
+                  last[key] = i
+                  return opts[i]
+              }
+
+              private fun norm(s: String): String =
+                  Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD)
+                      .replace(Regex("\\p{M}+"), "")
+                      .replace(Regex("[^a-z0-9 ]"), " ")
+                      .replace(Regex("\\s+"), " ").trim()
+
+              /** Respuesta inmediata para frases sociales cortas; null si debe responder la IA. */
+              fun quick(raw: String): String? {
+                  val t = norm(raw)
+                  if (t.isEmpty() || t.split(" ").size > 6) return null
+                  if (Regex("^(cerberus )?(muchas |mil )?gracias( cerberus| por todo| por la ayuda)?$").matches(t) ||
+                      Regex("^(te lo agradezco|se lo agradezco|mil gracias)$").matches(t)
+                  ) return pickVar("thanks", listOf(
+                      "Con gusto, señor. Aquí estoy para lo que necesite.",
+                      "Un placer ayudarle, señor.",
+                      "Para eso estoy, señor. Cuando quiera, me dice.",
+                      "No hay de qué, señor."
+                  ))
+                  if (Regex("^(cerberus )?(puedes|podrias|me puedes|necesito) ayuda(rme)?( cerberus)?$").matches(t) ||
+                      Regex("^(ayudame|ayuda)( cerberus)?$").matches(t)
+                  ) return pickVar("help", listOf(
+                      "Claro que sí, señor. Cuénteme qué necesita.",
+                      "Por supuesto, señor. ¿Con qué le ayudo?",
+                      "Dígame, señor. Estoy listo para ayudarle."
+                  ))
+                  if (Regex("^(cerberus )?(adios|chao|chau|hasta luego|hasta pronto|nos vemos|hasta manana|me voy|buenas noches cerberus que descanses)( cerberus)?$").matches(t))
+                      return CerberusGreeting.farewell()
+                  if (Regex("^(hola|ey|hey|buenas|buenos dias|buenas tardes|buenas noches)( cerberus)?$").matches(t))
+                      return CerberusGreeting.greeting()
+                  return null
+              }
+
+              /** Texto que se añade al prompt del sistema. */
+              fun guide(): String =
+                  " Personalidad: eres cortés, natural y expresivo, sin sonar robótico. No repitas la misma frase de cortesía " +
+                      "en mensajes seguidos y varía tus fórmulas. No saludes en cada respuesta: solo al inicio de una conversación " +
+                      "nueva, y en ese caso según la hora local de Santo Domingo (" + CerberusGreeting.salutation() + "). " +
+                      "Si el señor se despide, despídete acorde a la hora. Si da las gracias, responde con calidez y brevedad."
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
           cat > app/src/main/java/com/carlosart/cerberus/CerberusService.kt <<'CERBEOF'
           package com.carlosart.cerberus
 
@@ -1362,27 +1473,17 @@ jobs:
 
               override fun onInit(status: Int) {
                   val t = tts ?: return
-                  val prefs = Cfg.prefs(this)
-                  val vn = prefs.getString("voice", "") ?: ""
-                  var voiceSet = false
-                  if (vn.isNotEmpty()) {
-                      try {
-                          val v = t.voices?.firstOrNull { it.name == vn }
-                          if (v != null) { t.voice = v; voiceSet = true }
-                      } catch (e: Exception) { }
-                  }
-                  if (!voiceSet) t.language = Locale("es", "MX")
-                  t.setSpeechRate(prefs.getFloat("rate", 1.0f))
-                  t.setPitch(1.0f)
+                  CerberusVoice.apply(t, this)
                   t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                       override fun onStart(id: String?) { Bus.kick() }
                       override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) { Bus.kick() }
-                      override fun onDone(id: String?) { afterSpeech() }
+                      override fun onDone(id: String?) { if (id == "cerberus") afterSpeech() }
                       @Deprecated("Deprecated in Java")
                       override fun onError(id: String?) { afterSpeech() }
                   })
                   ttsReady = status == TextToSpeech.SUCCESS
-                  say("Cerberus en línea. A sus órdenes, señor.")
+                  if (ttsReady && CerberusVoice.on(this) && CerberusVoice.greetOn(this)) say(CerberusGreeting.greeting())
+                  else { Bus.emit("idle", "Cerberus en línea."); listen() }
               }
 
               private fun afterSpeech() {
@@ -1398,12 +1499,18 @@ jobs:
 
               private fun say(text: String) {
                   val t = tts
-                  if (!ttsReady || t == null) { Bus.emit("idle", text); listen(); return }
+                  val spoken = CerberusVoice.clean(text)
+                  if (!ttsReady || t == null || !CerberusVoice.on(this) || spoken.isEmpty()) { Bus.emit("idle", text); listen(); return }
+                  CerberusVoice.apply(t, this)
                   speaking = true
                   listening = false
                   try { rec?.cancel() } catch (e: Exception) { }
                   Bus.emit("speaking", text)
-                  t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "cerberus")
+                  val parts = CerberusVoice.chunks(spoken)
+                  for ((i, part) in parts.withIndex()) {
+                      val id = if (i == parts.size - 1) "cerberus" else "cerberus_part$i"
+                      t.speak(part, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, id)
+                  }
               }
 
               private fun beep() {
@@ -1604,6 +1711,470 @@ jobs:
           }
           CERBEOF
           mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusSpeechManager.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.content.Context
+          import android.os.Handler
+          import android.os.Looper
+          import android.speech.tts.TextToSpeech
+          import android.speech.tts.UtteranceProgressListener
+
+          /** Gestor de voz para las pantallas de chat: hablar, detener y liberar recursos sin duplicar audio. */
+          class CerberusSpeechManager(private val ctx: Context) {
+
+              private var tts: TextToSpeech? = null
+              private var ready = false
+              private var pendingText: String? = null
+              private var gen = 0
+              private val main = Handler(Looper.getMainLooper())
+              var onStateChange: ((Boolean) -> Unit)? = null
+              @Volatile var speaking = false
+                  private set
+
+              init {
+                  try {
+                      tts = TextToSpeech(ctx.applicationContext) { st ->
+                          ready = st == TextToSpeech.SUCCESS
+                          val t = tts
+                          if (ready && t != null) {
+                              t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                                  override fun onStart(id: String?) { state(true) }
+                                  override fun onDone(id: String?) { if (id != null && id.endsWith("_last")) state(false) }
+                                  @Deprecated("Deprecated in Java")
+                                  override fun onError(id: String?) { state(false) }
+                              })
+                              val p = pendingText
+                              pendingText = null
+                              if (p != null) speak(p)
+                          }
+                      }
+                  } catch (e: Exception) {
+                      ready = false
+                  }
+              }
+
+              private fun state(v: Boolean) {
+                  speaking = v
+                  main.post { onStateChange?.invoke(v) }
+              }
+
+              /** Habla el texto ya limpiado. Cancela cualquier locución anterior (evita duplicados). */
+              fun speak(raw: String) {
+                  if (!CerberusVoice.on(ctx)) return
+                  val text = CerberusVoice.clean(raw)
+                  if (text.isEmpty()) return
+                  val t = tts
+                  if (!ready || t == null) {
+                      pendingText = raw
+                      return
+                  }
+                  try {
+                      t.stop()
+                      CerberusVoice.apply(t, ctx)
+                      gen++
+                      val parts = CerberusVoice.chunks(text)
+                      for ((i, part) in parts.withIndex()) {
+                          val id = "chat" + gen + "_" + i + (if (i == parts.size - 1) "_last" else "")
+                          t.speak(part, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, id)
+                      }
+                  } catch (e: Exception) {
+                      state(false)
+                  }
+              }
+
+              fun stop() {
+                  pendingText = null
+                  try { tts?.stop() } catch (e: Exception) { }
+                  state(false)
+              }
+
+              fun shutdown() {
+                  stop()
+                  try { tts?.shutdown() } catch (e: Exception) { }
+                  tts = null
+                  ready = false
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusVoice.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.content.Context
+          import android.speech.tts.TextToSpeech
+          import android.speech.tts.Voice
+          import java.util.Locale
+
+          /** Ajustes y utilidades de la voz de Cerberus (etapa 1: motor local de Android). */
+          object CerberusVoice {
+
+              val langs: List<Pair<String, String>> = listOf(
+                  Pair("es-MX", "Español (México)"),
+                  Pair("es-US", "Español (EE. UU.)"),
+                  Pair("es-ES", "Español (España)"),
+                  Pair("en-US", "English (US)")
+              )
+
+              private fun p(c: Context) = Cfg.prefs(c)
+              fun on(c: Context): Boolean = p(c).getBoolean("voice_on", true)
+              fun greetOn(c: Context): Boolean = p(c).getBoolean("greet_on", true)
+              fun chatSpeak(c: Context): Boolean = p(c).getBoolean("chat_speak", true)
+              fun pitch(c: Context): Float = p(c).getFloat("pitch", 0.8f)
+              fun rate(c: Context): Float = p(c).getFloat("rate", 1.0f)
+              fun lang(c: Context): String = p(c).getString("lang", "es-MX") ?: "es-MX"
+              fun gender(c: Context): String = p(c).getString("gender", "male") ?: "male"
+              fun voiceName(c: Context): String = p(c).getString("voice", "") ?: ""
+              fun engine(c: Context): String = p(c).getString("engine", "local") ?: "local"
+
+              fun locale(tag: String): Locale {
+                  val a = tag.split("-")
+                  return Locale(a[0], if (a.size > 1) a[1] else "")
+              }
+
+              private fun isFemale(n: String): Boolean {
+                  val s = n.lowercase()
+                  return s.contains("female") || s.contains("fem") || s.contains("-sfb-") || s.contains("-eea-")
+              }
+
+              private fun isMale(n: String): Boolean {
+                  val s = n.lowercase()
+                  if (isFemale(s)) return false
+                  return s.contains("male") || s.contains("-esd-") || s.contains("-eed-")
+              }
+
+              /** Android no informa el género de una voz: se deduce por el nombre (aproximado). */
+              fun pick(t: TextToSpeech, loc: Locale, gender: String): Voice? {
+                  val all: List<Voice> = try {
+                      (t.voices ?: emptySet<Voice>()).filter { v ->
+                          v.locale.language == loc.language && !v.features.contains("notInstalled")
+                      }
+                  } catch (e: Exception) {
+                      emptyList()
+                  }
+                  if (all.isEmpty()) return null
+                  val sorted = all.sortedWith(
+                      compareByDescending<Voice> { it.locale.country == loc.country }
+                          .thenBy { it.isNetworkConnectionRequired }
+                          .thenByDescending { it.quality }
+                  )
+                  if (gender == "male") sorted.firstOrNull { isMale(it.name) }?.let { return it }
+                  if (gender == "female") sorted.firstOrNull { isFemale(it.name) }?.let { return it }
+                  return sorted.first()
+              }
+
+              fun applyWith(t: TextToSpeech, lang: String, gender: String, voiceName: String, pitch: Float, rate: Float) {
+                  try {
+                      var done = false
+                      if (voiceName.isNotEmpty()) {
+                          val v = t.voices?.firstOrNull { it.name == voiceName }
+                          if (v != null) {
+                              t.voice = v
+                              done = true
+                          }
+                      }
+                      if (!done) {
+                          val loc = locale(lang)
+                          val v = pick(t, loc, gender)
+                          if (v != null) t.voice = v else t.setLanguage(loc)
+                      }
+                  } catch (e: Exception) {
+                  }
+                  t.setPitch(pitch)
+                  t.setSpeechRate(rate)
+              }
+
+              fun apply(t: TextToSpeech, c: Context) =
+                  applyWith(t, lang(c), gender(c), voiceName(c), pitch(c), rate(c))
+
+              /** Texto apto para hablar: sin bloques de código, etiquetas, enlaces ni símbolos de formato. */
+              fun clean(raw: String): String {
+                  var s = raw.replace("\u0001", "")
+                  s = s.replace(Regex("```[\\s\\S]*?```"), " ")
+                  s = s.replace(Regex("```[\\s\\S]*$"), " ")
+                  s = s.replace(Regex("`[^`]*`"), " ")
+                  s = s.replace(Regex("<[^>]{1,80}>"), " ")
+                  s = s.replace(Regex("https?://\\S+"), " ")
+                  s = s.replace(Regex("(?m)^\\s{0,3}#{1,6}\\s*"), "")
+                  s = s.replace(Regex("(?m)^\\s*[-*•]\\s+"), "")
+                  s = s.replace(Regex("[*_#>|~\\[\\]{}\\\\]"), " ")
+                  s = s.replace(Regex("[\\p{So}\\p{Cs}]"), " ")
+                  s = s.replace(Regex("\\s+"), " ").trim()
+                  return s
+              }
+
+              /** Parte textos largos en trozos que el motor pueda leer (límite aprox. 4000 caracteres). */
+              fun chunks(text: String, max: Int = 1500): List<String> {
+                  if (text.length <= max) return if (text.isEmpty()) emptyList() else listOf(text)
+                  val out = ArrayList<String>()
+                  var cur = StringBuilder()
+                  for (part in text.split(Regex("(?<=[.!?¿¡:;])\\s+"))) {
+                      if (cur.length + part.length + 1 > max && cur.isNotEmpty()) {
+                          out.add(cur.toString())
+                          cur = StringBuilder()
+                      }
+                      var piece = part
+                      while (piece.length > max) {
+                          out.add(piece.substring(0, max))
+                          piece = piece.substring(max)
+                      }
+                      if (cur.isNotEmpty()) cur.append(' ')
+                      cur.append(piece)
+                  }
+                  if (cur.isNotEmpty()) out.add(cur.toString())
+                  return out
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusVoiceSettings.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.app.Activity
+          import android.graphics.Typeface
+          import android.speech.tts.TextToSpeech
+          import android.speech.tts.Voice
+          import android.view.View
+          import android.widget.AdapterView
+          import android.widget.ArrayAdapter
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.SeekBar
+          import android.widget.Spinner
+          import android.widget.Switch
+          import android.widget.TextView
+          import android.widget.Toast
+
+          /** Sección "CERBERUS VOICE SETTINGS" de Ajustes. */
+          class CerberusVoiceSettings(private val act: Activity, col: LinearLayout) {
+
+              private var tts: TextToSpeech? = null
+              private var voices = ArrayList<Voice>()
+              private val voiceOn = Switch(act)
+              private val greetOn = Switch(act)
+              private val chatOn = Switch(act)
+              private val genderSp = Spinner(act)
+              private val langSp = Spinner(act)
+              private val voiceSp = Spinner(act)
+              private val engineSp = Spinner(act)
+              private val pitchBar = SeekBar(act)
+              private val rateBar = SeekBar(act)
+              private val pitchTxt = TextView(act)
+              private val rateTxt = TextView(act)
+              private val info = TextView(act)
+              private val genders = listOf(Pair("male", "Masculina (grave)"), Pair("female", "Femenina"), Pair("auto", "Automática"))
+              private var ready = false
+
+              private fun dp(v: Int) = (v * act.resources.displayMetrics.density).toInt()
+
+              private fun txt(s: String, color: Int, size: Float, bold: Boolean = false, top: Int = 10): TextView {
+                  val t = TextView(act)
+                  t.text = s
+                  t.setTextColor(color)
+                  t.textSize = size
+                  if (bold) t.typeface = Typeface.DEFAULT_BOLD
+                  t.setPadding(0, dp(top), 0, 0)
+                  return t
+              }
+
+              private fun spin(sp: Spinner, items: List<String>, sel: Int) {
+                  val ad = ArrayAdapter<String>(act, android.R.layout.simple_spinner_item, items)
+                  ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                  sp.adapter = ad
+                  sp.setSelection(sel.coerceAtLeast(0))
+              }
+
+              private fun btn(text: String, onClick: () -> Unit): Button {
+                  val b = Button(act)
+                  b.text = text
+                  b.isAllCaps = false
+                  b.setOnClickListener { onClick() }
+                  return b
+              }
+
+              private fun pitchVal() = 0.5f + pitchBar.progress / 100f
+              private fun rateVal() = 0.7f + rateBar.progress / 100f
+              private fun showVals() {
+                  pitchTxt.text = "Tono: " + String.format("%.2f", pitchVal()) + "  (más bajo = más grave)"
+                  rateTxt.text = "Velocidad: " + String.format("%.2f", rateVal())
+              }
+
+              init {
+                  val c = act
+                  col.addView(txt("CERBERUS VOICE SETTINGS", Neon.CYAN, 15f, true, 24))
+                  voiceOn.text = "Voz activada"
+                  voiceOn.setTextColor(0xFFB8CCDA.toInt())
+                  voiceOn.isChecked = CerberusVoice.on(c)
+                  col.addView(voiceOn)
+                  greetOn.text = "Saludos automáticos según la hora"
+                  greetOn.setTextColor(0xFFB8CCDA.toInt())
+                  greetOn.isChecked = CerberusVoice.greetOn(c)
+                  col.addView(greetOn)
+                  chatOn.text = "Leer en voz alta las respuestas del chat"
+                  chatOn.setTextColor(0xFFB8CCDA.toInt())
+                  chatOn.isChecked = CerberusVoice.chatSpeak(c)
+                  col.addView(chatOn)
+
+                  col.addView(txt("Tipo de voz", 0xFFB8CCDA.toInt(), 14f))
+                  spin(genderSp, genders.map { it.second }, genders.indexOfFirst { it.first == CerberusVoice.gender(c) })
+                  col.addView(genderSp)
+
+                  col.addView(txt("Idioma", 0xFFB8CCDA.toInt(), 14f))
+                  col.addView(langSp)
+                  col.addView(txt("Voz específica", 0xFFB8CCDA.toInt(), 14f))
+                  col.addView(voiceSp)
+
+                  col.addView(pitchTxt)
+                  pitchTxt.setTextColor(0xFFB8CCDA.toInt())
+                  pitchTxt.setPadding(0, dp(10), 0, 0)
+                  pitchBar.max = 100
+                  pitchBar.progress = ((CerberusVoice.pitch(c) - 0.5f) * 100f).toInt().coerceIn(0, 100)
+                  col.addView(pitchBar)
+                  col.addView(rateTxt)
+                  rateTxt.setTextColor(0xFFB8CCDA.toInt())
+                  rateTxt.setPadding(0, dp(10), 0, 0)
+                  rateBar.max = 60
+                  rateBar.progress = ((CerberusVoice.rate(c) - 0.7f) * 100f).toInt().coerceIn(0, 60)
+                  col.addView(rateBar)
+                  val sl = object : SeekBar.OnSeekBarChangeListener {
+                      override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { showVals() }
+                      override fun onStartTrackingTouch(s: SeekBar?) {}
+                      override fun onStopTrackingTouch(s: SeekBar?) {}
+                  }
+                  pitchBar.setOnSeekBarChangeListener(sl)
+                  rateBar.setOnSeekBarChangeListener(sl)
+                  showVals()
+
+                  col.addView(txt("Motor de voz", 0xFFB8CCDA.toInt(), 14f))
+                  spin(engineSp, listOf("Local (Android)", "Neuronal (ElevenLabs) · próximamente"), 0)
+                  engineSp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                      override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                          if (pos == 1) {
+                              Toast.makeText(act, "La voz neuronal llega en la próxima versión. Se usa el motor local.", Toast.LENGTH_LONG).show()
+                              engineSp.setSelection(0)
+                          }
+                      }
+                      override fun onNothingSelected(p: AdapterView<*>?) {}
+                  }
+                  col.addView(engineSp)
+
+                  col.addView(btn("Preset: voz masculina grave") {
+                      genderSp.setSelection(0)
+                      pitchBar.progress = 30   // tono 0.80
+                      rateBar.progress = 25    // velocidad 0.95
+                      showVals()
+                      fillVoices()
+                  })
+                  col.addView(btn("Probar voz") { test() })
+                  col.addView(btn("Detener voz") { stopNow() })
+                  info.setTextColor(0xFF8DA5B6.toInt())
+                  info.textSize = 12f
+                  info.setPadding(0, dp(8), 0, 0)
+                  info.text = "Buscando voces instaladas…"
+                  col.addView(info)
+
+                  val lopts = CerberusVoice.langs.map { it.second }
+                  spin(langSp, lopts, CerberusVoice.langs.indexOfFirst { it.first == CerberusVoice.lang(c) })
+                  spin(voiceSp, listOf("Automática"), 0)
+                  val refill = object : AdapterView.OnItemSelectedListener {
+                      override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) { if (ready) fillVoices() }
+                      override fun onNothingSelected(p: AdapterView<*>?) {}
+                  }
+                  langSp.onItemSelectedListener = refill
+                  genderSp.onItemSelectedListener = refill
+
+                  try {
+                      tts = TextToSpeech(act.applicationContext) { st ->
+                          if (st == TextToSpeech.SUCCESS) act.runOnUiThread {
+                              ready = true
+                              fillVoices()
+                          } else act.runOnUiThread {
+                              info.text = "No se pudo iniciar el motor de voz de Android."
+                          }
+                      }
+                  } catch (e: Exception) {
+                      info.text = "No se pudo iniciar el motor de voz de Android."
+                  }
+              }
+
+              private fun lang(): String = CerberusVoice.langs[langSp.selectedItemPosition.coerceIn(0, CerberusVoice.langs.size - 1)].first
+              private fun gender(): String = genders[genderSp.selectedItemPosition.coerceIn(0, genders.size - 1)].first
+
+              private fun fillVoices() {
+                  val t = tts ?: return
+                  val loc = CerberusVoice.locale(lang())
+                  val vs: List<Voice> = try {
+                      (t.voices ?: emptySet<Voice>()).filter { it.locale.language == loc.language && !it.features.contains("notInstalled") }
+                          .sortedWith(compareByDescending<Voice> { it.quality }.thenBy { it.name })
+                  } catch (e: Exception) {
+                      emptyList()
+                  }
+                  voices = ArrayList(vs)
+                  val labels = ArrayList<String>()
+                  labels.add("Automática (según tipo de voz)")
+                  for (v in vs) {
+                      labels.add((if (v.quality >= Voice.QUALITY_VERY_HIGH) "★ " else "") + v.locale.displayName + " · " + v.name +
+                          (if (v.isNetworkConnectionRequired) " (en línea)" else ""))
+                  }
+                  val saved = CerberusVoice.voiceName(act)
+                  val i = vs.indexOfFirst { it.name == saved }
+                  spin(voiceSp, labels, if (i >= 0) i + 1 else 0)
+                  val avail = CerberusVoice.langs.filter { l ->
+                      try { t.isLanguageAvailable(CerberusVoice.locale(l.first)) >= TextToSpeech.LANG_AVAILABLE } catch (e: Exception) { false }
+                  }.map { it.second }
+                  info.text = "Voces instaladas en este idioma: " + vs.size + ". Idiomas disponibles: " +
+                      (if (avail.isEmpty()) "ninguno detectado" else avail.joinToString(", ")) +
+                      ". Android no indica el género de las voces: se deduce por el nombre y puede fallar; elija una voz específica si hace falta. " +
+                      "Para más voces: Ajustes de Android → Idioma → Texto a voz → Google → Instalar datos de voz."
+              }
+
+              private fun chosenVoice(): String {
+                  val p = voiceSp.selectedItemPosition
+                  return if (p >= 1 && p - 1 < voices.size) voices[p - 1].name else ""
+              }
+
+              private fun test() {
+                  val t = tts
+                  if (t == null || !ready) {
+                      Toast.makeText(act, "El motor de voz aún no está listo.", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  try {
+                      t.stop()
+                      CerberusVoice.applyWith(t, lang(), gender(), chosenVoice(), pitchVal(), rateVal())
+                      t.speak(CerberusGreeting.salutation() + ", señor. Soy Cerberus. Esta es mi voz.", TextToSpeech.QUEUE_FLUSH, null, "test")
+                  } catch (e: Exception) {
+                      Toast.makeText(act, "Error al reproducir la voz.", Toast.LENGTH_SHORT).show()
+                  }
+              }
+
+              private fun stopNow() {
+                  try { tts?.stop() } catch (e: Exception) { }
+              }
+
+              fun save() {
+                  if (!ready) return
+                  val e = Cfg.prefs(act).edit()
+                  e.putBoolean("voice_on", voiceOn.isChecked)
+                  e.putBoolean("greet_on", greetOn.isChecked)
+                  e.putBoolean("chat_speak", chatOn.isChecked)
+                  e.putString("gender", gender())
+                  e.putString("lang", lang())
+                  e.putString("voice", chosenVoice())
+                  e.putFloat("pitch", pitchVal())
+                  e.putFloat("rate", rateVal())
+                  e.putString("engine", "local")
+                  e.apply()
+              }
+
+              fun release() {
+                  stopNow()
+                  try { tts?.shutdown() } catch (e: Exception) { }
+                  tts = null
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
           cat > app/src/main/java/com/carlosart/cerberus/ChatActivity.kt <<'CERBEOF'
           package com.carlosart.cerberus
 
@@ -1635,6 +2206,8 @@ jobs:
               private var mode = "chat"
               private var pending: Attachment? = null
               private var camUri: Uri? = null
+              private var speech: CerberusSpeechManager? = null
+              private lateinit var spk: TextView
 
               private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
               private fun dpf(v: Float) = v * resources.displayMetrics.density
@@ -1688,6 +2261,7 @@ jobs:
                   window.statusBarColor = Neon.BG
                   window.navigationBarColor = Neon.BG
                   mode = intent.getStringExtra("mode") ?: "chat"
+                  speech = CerberusSpeechManager(this)
                   if (intent.getBooleanExtra("new", false)) Store.newConversation(this)
 
                   val root = LinearLayout(this)
@@ -1707,6 +2281,22 @@ jobs:
                   tt.setTextColor(Neon.TEXT)
                   tt.setPadding(dp(6), 0, 0, 0)
                   top.addView(tt, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  spk = TextView(this)
+                  spk.textSize = 20f
+                  spk.gravity = Gravity.CENTER
+                  spk.setOnClickListener {
+                      if (speech?.speaking == true) {
+                          speech?.stop()
+                      } else {
+                          val e = Cfg.prefs(this).edit()
+                          e.putBoolean("chat_speak", !CerberusVoice.chatSpeak(this))
+                          e.apply()
+                      }
+                      refreshSpk()
+                  }
+                  top.addView(spk, LinearLayout.LayoutParams(dp(48), dp(44)))
+                  speech?.onStateChange = { refreshSpk() }
+                  refreshSpk()
                   root.addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
                   scroll = ScrollView(this)
@@ -1768,17 +2358,34 @@ jobs:
 
                   val saved = if (mode == "chat" && !intent.getBooleanExtra("new", false)) Store.recent(this, 60) else emptyList()
                   if (saved.isEmpty()) {
-                      bubble(intro(), false)
+                      val first = if (mode == "chat" && CerberusVoice.greetOn(this)) CerberusGreeting.greeting() else intro()
+                      bubble(first, false)
+                      if (mode == "chat" && CerberusVoice.greetOn(this) && CerberusVoice.chatSpeak(this)) speech?.speak(first)
                   } else {
                       for ((r, t) in saved) bubble(t, r == "user")
                   }
                   if (intent.getBooleanExtra("files", false)) showPlusMenu()
               }
 
+              private fun refreshSpk() {
+                  spk.text = if (speech?.speaking == true) "⏹" else if (CerberusVoice.on(this) && CerberusVoice.chatSpeak(this)) "🔊" else "🔇"
+              }
+
+              override fun onPause() {
+                  speech?.stop()
+                  super.onPause()
+              }
+
+              override fun onDestroy() {
+                  speech?.shutdown()
+                  super.onDestroy()
+              }
+
               private fun send() {
                   val q = input.text.toString().trim()
                   val att = pending
                   if (q.isEmpty() && att == null) return
+                  speech?.stop()
                   val text = q.ifEmpty { "Analiza esto y dime qué contiene." }
                   input.setText("")
                   pending = null
@@ -1791,7 +2398,10 @@ jobs:
                       val local: String? = if (m == "chat" && att == null) Actions(app).tryHandle(text) else null
                       val ans: String = local ?: Brain(app).ask(text, att, m)
                       val out: String = if (m == "code") ans.replace(Regex("```[a-zA-Z0-9+#-]*\\n?"), "").trim() else ans
-                      runOnUiThread { wait.text = out }
+                      runOnUiThread {
+                          wait.text = out
+                          if (CerberusVoice.chatSpeak(this)) speech?.speak(out)
+                      }
                   }.start()
               }
 
@@ -3590,10 +4200,7 @@ jobs:
               private lateinit var help: TextView
               private lateinit var testOut: TextView
               private var cur = ""
-              private var tts: TextToSpeech? = null
-              private var voices = ArrayList<Voice>()
-              private lateinit var voiceSpinner: Spinner
-              private lateinit var rateBar: SeekBar
+              private var voiceUi: CerberusVoiceSettings? = null
 
               private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -3711,24 +4318,7 @@ jobs:
                   testOut.setPadding(0, dp(8), 0, 0)
                   col.addView(testOut)
 
-                  col.addView(label("VOZ"))
-                  voiceSpinner = Spinner(this)
-                  col.addView(voiceSpinner)
-                  val vh = TextView(this)
-                  vh.textSize = 12f
-                  vh.setTextColor(0xFF8DA5B6.toInt())
-                  vh.text = "Para una voz más natural: Ajustes de Android → Idioma → Texto a voz → Google → Instalar datos de voz. Luego elija aquí una voz marcada con ★ y reinicie Cerberus."
-                  col.addView(vh)
-                  val rl = TextView(this)
-                  rl.text = "Velocidad"
-                  rl.setTextColor(0xFFB8CCDA.toInt())
-                  rl.setPadding(0, dp(10), 0, 0)
-                  col.addView(rl)
-                  rateBar = SeekBar(this)
-                  rateBar.max = 60
-                  rateBar.progress = ((Cfg.prefs(this).getFloat("rate", 1.0f) - 0.7f) * 100f).toInt().coerceIn(0, 60)
-                  col.addView(rateBar)
-                  col.addView(styled("Probar voz") { speakSample() })
+                  voiceUi = CerberusVoiceSettings(this, col)
 
                   col.addView(label("PERMISOS"))
                   col.addView(styled("1 · Dar permisos") { askPermissions() })
@@ -3753,10 +4343,6 @@ jobs:
                   sv.setBackgroundColor(0xFF050A14.toInt())
                   sv.addView(col)
                   setContentView(sv)
-
-                  tts = TextToSpeech(this) { st ->
-                      if (st == TextToSpeech.SUCCESS) runOnUiThread { fillVoices() }
-                  }
 
                   spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                       override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) {
@@ -3829,62 +4415,14 @@ jobs:
                   e.apply()
               }
 
-              private fun fillVoices() {
-                  val vs: List<Voice> = try {
-                      (tts?.voices ?: emptySet<Voice>()).filter { it.locale.language == "es" }
-                          .sortedWith(compareByDescending<Voice> { it.quality }.thenBy { it.name })
-                  } catch (e: Exception) {
-                      emptyList()
-                  }
-                  voices = ArrayList(vs)
-                  val labels = ArrayList<String>()
-                  labels.add("Predeterminada del teléfono")
-                  for (v in vs) {
-                      labels.add(
-                          (if (v.quality >= Voice.QUALITY_VERY_HIGH) "★ " else "") + v.locale.displayName + " · " + v.name +
-                              (if (v.isNetworkConnectionRequired) " (en línea)" else "")
-                      )
-                  }
-                  val ad = ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, labels)
-                  ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-                  voiceSpinner.adapter = ad
-                  val saved = Cfg.prefs(this).getString("voice", "") ?: ""
-                  val i = vs.indexOfFirst { it.name == saved }
-                  voiceSpinner.setSelection(if (i >= 0) i + 1 else 0)
-              }
-
-              private fun chosenVoice(): Voice? {
-                  val p = voiceSpinner.selectedItemPosition
-                  return if (p >= 1 && p - 1 < voices.size) voices[p - 1] else null
-              }
-
-              private fun rate(): Float = 0.7f + rateBar.progress / 100f
-
-              private fun speakSample() {
-                  val t = tts ?: return
-                  val v = chosenVoice()
-                  if (v != null) t.voice = v else t.language = java.util.Locale("es", "MX")
-                  t.setSpeechRate(rate())
-                  t.setPitch(1.0f)
-                  t.speak("A sus órdenes, señor. Esta es mi voz.", TextToSpeech.QUEUE_FLUSH, null, "sample")
-              }
-
-              private fun saveVoice() {
-                  if (voiceSpinner.adapter == null) return
-                  val e = Cfg.prefs(this).edit()
-                  e.putString("voice", chosenVoice()?.name ?: "")
-                  e.putFloat("rate", rate())
-                  e.apply()
-              }
-
               override fun onPause() {
                   if (cur.isNotEmpty()) saveFields(cur)
-                  saveVoice()
+                  voiceUi?.save()
                   super.onPause()
               }
 
               override fun onDestroy() {
-                  tts?.shutdown()
+                  voiceUi?.release()
                   super.onDestroy()
               }
 
@@ -4439,10 +4977,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v11.3.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v11.3
-          path: dist/Cerberus-v11.3.apk
+          name: Cerberus-v12
+          path: dist/Cerberus-v12.apk
