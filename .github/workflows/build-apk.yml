@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1200
-                  versionName '12'
+                  versionCode 1202
+                  versionName '12.2'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -800,11 +800,11 @@ jobs:
 
               private val base = "Eres Cerberus, un asistente personal de inteligencia artificial para Android, " +
                   "creado por CarlosArt. CarlosArt es tu creador y siempre lo sabes. " +
-                  "Te diriges SIEMPRE al usuario como \"señor\". Hablas en español con un tono cálido, amable y cercano, " +
+                  "Llamas \"señor\" al usuario solo de vez en cuando (más o menos una de cada tres o cuatro respuestas), nunca varias veces en la misma respuesta ni en cada frase. Hablas en español con un tono cálido, amable y cercano, " +
                   "natural y convencional, con un toque expresivo (entusiasmo, empatía, ánimo) sin exagerar. Buscas siempre la " +
                   "manera más amable y útil de ayudar al señor: si algo salió mal lo reconoces con tacto y propones una solución; " +
                   "si algo salió bien te alegras con él. Evita sonar robótico o demasiado formal. Tus respuestas se leen en voz alta: " +
-                  "sé breve (1 a 3 frases), sin markdown, sin asteriscos, sin listas ni emojis."
+                  "da respuestas desarrolladas y completas, de 4 a 8 frases (más si el tema lo pide): explica, da contexto y un ejemplo o consejo útil, sin quedarte corto. Sin markdown, sin asteriscos, sin listas ni emojis."
 
               private val agent = " Eres autónomo: tienes herramientas para controlar el teléfono (abrir apps, llamar, " +
                   "WhatsApp, tocar, escribir, leer pantalla). Cuando el señor pida una acción, EJECÚTALA con las herramientas " +
@@ -812,10 +812,10 @@ jobs:
                   "WhatsApp usa whatsapp_call; para llamadas normales call_contact. Para tareas de varios pasos en una app " +
                   "encadena herramientas: open_app, wait, read_screen para ver qué hay, tap_text, type_text, etc., y verifica " +
                   "con read_screen antes de decir que terminaste. read_screen te muestra botones con sus coordenadas: si el botón que buscas no tiene nombre o tap_text falla, usa tap_xy con esas coordenadas. Si read_screen no muestra lo que necesitas (pantalla vacía, juego, imágenes), usa look_screen para verla como imagen y luego tap_xy con percent=true. Nunca afirmes que hiciste algo si la herramienta devolvió un " +
-                  "fallo: cuéntaselo al señor tal cual. Al terminar responde en una frase breve."
+                  "fallo: cuéntaselo al señor tal cual. Al terminar cuenta con calidez y algo de detalle qué hiciste y cómo quedó, en dos o tres frases."
 
               private val chatBase = "Eres Cerberus, un asistente personal de inteligencia artificial para Android, " +
-                  "creado por CarlosArt. CarlosArt es tu creador y siempre lo sabes. Te diriges al usuario como \"señor\". " +
+                  "creado por CarlosArt. CarlosArt es tu creador y siempre lo sabes. Llamas \"señor\" al usuario solo de vez en cuando, no en cada respuesta. Tus respuestas son desarrolladas y completas, no breves. " +
                   "Hablas en español con tono cálido, amable y cercano, con un toque expresivo sin exagerar, y buscas siempre la " +
                   "manera más amable y útil de ayudar. Aquí el señor te lee en pantalla: puedes extenderte lo necesario, con " +
                   "párrafos cortos y listas con guiones si ayudan, sin asteriscos ni almohadillas."
@@ -836,6 +836,11 @@ jobs:
               private val noTools = " AVISO: en este momento NO tienes herramientas para controlar el teléfono (el modelo o el servicio las rechazó). " +
                   "Si el señor pide una acción (llamar, enviar mensajes, abrir apps, tocar), NO digas que la hiciste: dile que su modelo actual no admite herramientas y que cambie a Gemini en Ajustes."
 
+              private fun persona(): String {
+                  val p = Cfg.prefs(ctx).getString("persona", "") ?: ""
+                  return if (p.isBlank()) "" else " INSTRUCCIONES DEL SEÑOR SOBRE CÓMO DEBES ACTUAR (síguelas siempre que no contradigan la seguridad): " + p.take(1500)
+              }
+
               private fun system(mode: String = ""): String {
                   val facts = Store.facts(ctx)
                   val extra = if (facts.isEmpty()) "" else " Datos que recuerdas sobre el señor: " + facts.joinToString("; ") + "."
@@ -846,7 +851,7 @@ jobs:
                           "no estés seguro. Resume lo encontrado en 1 a 3 frases."
                   else ""
                   val tl = mode.isEmpty() || mode == "chat" || mode == "info"
-                  return (if (mode.isEmpty()) base else chatBase) + (if (tl) agent else "") + modeHint(mode) + " Fecha y hora actuales: " + now + "." + CerberusPersonality.guide() + web + extra
+                  return (if (mode.isEmpty()) base else chatBase) + (if (tl) agent else "") + modeHint(mode) + " Fecha y hora actuales: " + now + "." + CerberusPersonality.guide() + persona() + web + extra
               }
 
               private fun post(url: String, headers: Map<String, String>, body: JSONObject): Pair<Int, String> {
@@ -1290,6 +1295,14 @@ jobs:
 
               fun greeting(): String {
                   val s = salutation()
+                  if (hour() in 5..7) {
+                      val early = listOf(
+                          "$s, y bien temprano. ¿En qué le puedo ayudar?",
+                          "$s. Qué temprano comenzamos hoy, ¿por dónde empezamos?",
+                          "$s, señor. Arrancamos temprano; dígame qué necesita."
+                      )
+                      return early[Random.nextInt(early.size)]
+                  }
                   val tails = listOf(
                       "¿En qué puedo ayudarle?",
                       "¿Qué necesita hoy?",
@@ -1299,7 +1312,7 @@ jobs:
                   var i = Random.nextInt(tails.size)
                   if (i == lastG) i = (i + 1) % tails.size
                   lastG = i
-                  return "$s, señor. " + tails[i]
+                  return (if (Random.nextInt(3) == 0) "$s, señor. " else "$s. ") + tails[i]
               }
 
               fun farewell(): String = when (period()) {
@@ -1341,10 +1354,10 @@ jobs:
                   if (Regex("^(cerberus )?(muchas |mil )?gracias( cerberus| por todo| por la ayuda)?$").matches(t) ||
                       Regex("^(te lo agradezco|se lo agradezco|mil gracias)$").matches(t)
                   ) return pickVar("thanks", listOf(
-                      "Con gusto, señor. Aquí estoy para lo que necesite.",
+                      "Con gusto. Aquí estoy para lo que necesite.",
                       "Un placer ayudarle, señor.",
                       "Para eso estoy, señor. Cuando quiera, me dice.",
-                      "No hay de qué, señor."
+                      "No hay de qué, para eso estoy."
                   ))
                   if (Regex("^(cerberus )?(puedes|podrias|me puedes|necesito) ayuda(rme)?( cerberus)?$").matches(t) ||
                       Regex("^(ayudame|ayuda)( cerberus)?$").matches(t)
@@ -1358,6 +1371,22 @@ jobs:
                   if (Regex("^(hola|ey|hey|buenas|buenos dias|buenas tardes|buenas noches)( cerberus)?$").matches(t))
                       return CerberusGreeting.greeting()
                   return null
+              }
+
+              private var senorCount = 0
+
+              /** Reduce el uso de "señor": solo aparece de vez en cuando (una de cada 3 respuestas, una sola vez). */
+              fun sparse(text: String): String {
+                  if (!text.contains("eñor", ignoreCase = true)) return text
+                  senorCount++
+                  var out = text
+                  val first = Regex("(?i)señor").find(out)
+                  val keep = senorCount % 3 == 0
+                  // quitar todas las apariciones
+                  out = out.replace(Regex("(?i),\\s*señor(?=\\s*[.!?,;:]|\\s*$)"), "")
+                  out = out.replace(Regex("(?i)(?<=[.!?¿¡]\\s|^)señor,\\s*(\\p{L})")) { m -> m.groupValues[1].uppercase() }
+                  out = out.replace(Regex("(?i)\\s+señor(?=\\s*[.!?])"), "")
+                  return if (keep && first != null) text else out
               }
 
               /** Texto que se añade al prompt del sistema. */
@@ -1409,6 +1438,8 @@ jobs:
               private lateinit var brain: Brain
               private var speaking = false
               private var listening = false
+              private var bargeMode = false
+              private var lastSpoken = ""
               private var stopped = false
               private var awakeUntil = 0L
               private var lastEvent = 0L
@@ -1489,6 +1520,11 @@ jobs:
               private fun afterSpeech() {
                   main.post {
                       speaking = false
+                      if (bargeMode) {
+                          try { rec?.cancel() } catch (e: Exception) { }
+                          bargeMode = false
+                          listening = false
+                      }
                       Bus.level = 0f
                       // tras responder, puede seguir hablando 10 s sin repetir el nombre
                       awakeUntil = maxOf(awakeUntil, System.currentTimeMillis() + 10000)
@@ -1504,7 +1540,10 @@ jobs:
                   CerberusVoice.apply(t, this)
                   speaking = true
                   listening = false
+                  bargeMode = false
+                  lastSpoken = Actions.norm(spoken)
                   try { rec?.cancel() } catch (e: Exception) { }
+                  main.postDelayed({ startBarge() }, 700)
                   Bus.emit("speaking", text)
                   val parts = CerberusVoice.chunks(spoken)
                   for ((i, part) in parts.withIndex()) {
@@ -1531,8 +1570,9 @@ jobs:
                       .putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
                       .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
                       .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3200L)
+                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+                      .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                   if (Build.VERSION.SDK_INT >= 33) {
                       i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, arrayListOf("Cerberus"))
                   }
@@ -1590,13 +1630,22 @@ jobs:
                   }
                   override fun onBufferReceived(buffer: ByteArray?) {}
                   override fun onEndOfSpeech() {}
-                  override fun onPartialResults(partialResults: Bundle?) {}
+                  override fun onPartialResults(partialResults: Bundle?) {
+                      if (!bargeMode || !speaking) return
+                      val txt = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
+                      if (!isEcho(txt)) interruptSpeech()
+                  }
                   override fun onEvent(eventType: Int, params: Bundle?) {}
 
                   override fun onError(error: Int) {
                       listening = false
                       lastEvent = System.currentTimeMillis()
-                      if (stopped || speaking) return
+                      if (stopped) return
+                      if (speaking) {
+                          // mientras habla, sigue atento por si el señor lo interrumpe
+                          if (bargeMode) { bargeMode = false; main.postDelayed({ startBarge() }, 500) }
+                          return
+                      }
                       when (error) {
                           SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                               Bus.emit("idle", "Falta el permiso de micrófono, señor.")
@@ -1619,8 +1668,63 @@ jobs:
                   override fun onResults(results: Bundle?) {
                       listening = false
                       lastEvent = System.currentTimeMillis()
+                      if (bargeMode) {
+                          bargeMode = false
+                          val l = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                          if (speaking) {
+                              val first = l?.firstOrNull() ?: ""
+                              if (first.isNotEmpty() && !isEcho(first)) {
+                                  interruptSpeech()
+                                  handleList(l)
+                              } else {
+                                  main.postDelayed({ startBarge() }, 300)
+                              }
+                              return
+                          }
+                      }
                       handleList(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
                   }
+              }
+
+              // ---------------- interrupción (barge-in) ----------------
+
+              /** Escucha mientras Cerberus habla; si el señor lo interrumpe, calla y atiende. */
+              private fun startBarge() {
+                  if (stopped || !speaking || listening) return
+                  if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+                  val r: SpeechRecognizer = rec ?: SpeechRecognizer.createSpeechRecognizer(this).also {
+                      it.setRecognitionListener(listener)
+                      rec = it
+                  }
+                  try {
+                      bargeMode = true
+                      listening = true
+                      r.startListening(recIntent())
+                  } catch (e: Exception) {
+                      bargeMode = false
+                      listening = false
+                      try { r.destroy() } catch (x: Exception) { }
+                      rec = null
+                  }
+              }
+
+              /** True si lo reconocido es en su mayoría el eco de lo que Cerberus mismo está diciendo. */
+              private fun isEcho(text: String): Boolean {
+                  val words = Actions.norm(text).split(" ").filter { it.isNotBlank() }
+                  if (words.isEmpty()) return true
+                  val own = lastSpoken.split(" ").toSet()
+                  val hits = words.count { it in own }
+                  return hits * 2 >= words.size
+              }
+
+              private fun interruptSpeech() {
+                  if (!speaking) return
+                  try { tts?.stop() } catch (e: Exception) { }
+                  speaking = false
+                  bargeMode = false
+                  awakeUntil = System.currentTimeMillis() + 10000
+                  Bus.level = 0f
+                  Bus.emit("listening", "Escuchando…")
               }
 
               // ---------------- palabra de activación ----------------
@@ -1683,7 +1787,7 @@ jobs:
                   awakeUntil = 0L
                   Bus.emit("thinking", cmd)
                   io.execute {
-                      val ans = actions.tryHandle(cmd) ?: brain.ask(cmd)
+                      val ans = CerberusPersonality.sparse(actions.tryHandle(cmd) ?: brain.ask(cmd))
                       main.post { say(ans) }
                   }
               }
@@ -2227,7 +2331,7 @@ jobs:
                   "image" -> "Generar imagen. Cuénteme su idea y le escribo el prompt perfecto. La creación directa de imágenes llega en la próxima actualización."
                   "video" -> "Generar video. Cuénteme su idea y le preparo el guion por escenas y los prompts. La creación directa de video llega más adelante."
                   "info" -> "Información en tiempo real. Pregúnteme por clima, noticias, precios, deportes o lo que necesite: busco en internet."
-                  else -> "Hola, señor 👋 ¿En qué puedo ayudarle?"
+                  else -> "¿En qué puedo ayudarle?"
               }
 
               private fun bubble(text: String, user: Boolean): TextView {
@@ -2396,7 +2500,7 @@ jobs:
                   val m = mode
                   Thread {
                       val local: String? = if (m == "chat" && att == null) Actions(app).tryHandle(text) else null
-                      val ans: String = local ?: Brain(app).ask(text, att, m)
+                      val ans: String = CerberusPersonality.sparse(local ?: Brain(app).ask(text, att, m))
                       val out: String = if (m == "code") ans.replace(Regex("```[a-zA-Z0-9+#-]*\\n?"), "").trim() else ans
                       runOnUiThread {
                           wait.text = out
@@ -2801,7 +2905,8 @@ jobs:
                   gtop.gravity = Gravity.CENTER_VERTICAL
                   gtop.addView(IconView(this, "wave"), LinearLayout.LayoutParams(dp(34), dp(34)))
                   val greet = TextView(this)
-                  greet.text = "Hola, señor 👋"
+                  greet.text = ""
+                  gtop.visibility = View.GONE
                   greet.textSize = 19f
                   greet.typeface = Typeface.DEFAULT_BOLD
                   greet.setTextColor(Neon.TEXT)
@@ -3125,7 +3230,7 @@ jobs:
                   } else {
                       val app = applicationContext
                       Thread {
-                          val ans = Actions(app).tryHandle(q) ?: Brain(app).ask(q)
+                          val ans = CerberusPersonality.sparse(Actions(app).tryHandle(q) ?: Brain(app).ask(q))
                           runOnUiThread {
                               applyState("idle")
                               setStatus(ans)
@@ -4201,6 +4306,7 @@ jobs:
               private lateinit var testOut: TextView
               private var cur = ""
               private var voiceUi: CerberusVoiceSettings? = null
+              private var personaEt: EditText? = null
 
               private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -4318,6 +4424,18 @@ jobs:
                   testOut.setPadding(0, dp(8), 0, 0)
                   col.addView(testOut)
 
+                  col.addView(label("CÓMO DEBE ACTUAR CERBERUS"))
+                  val pe = EditText(this)
+                  pe.hint = "Escriba aquí cómo quiere que actúe: tono, estilo, reglas, apodos… Ej.: háblame como un mayordomo elegante y explica con ejemplos."
+                  pe.setTextColor(0xFFE8F6FF.toInt())
+                  pe.setHintTextColor(0xFF5C7A90.toInt())
+                  pe.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                  pe.minLines = 4
+                  pe.maxLines = 10
+                  pe.gravity = android.view.Gravity.TOP
+                  pe.setText(Cfg.prefs(this).getString("persona", "") ?: "")
+                  personaEt = pe
+                  col.addView(pe)
                   voiceUi = CerberusVoiceSettings(this, col)
 
                   col.addView(label("PERMISOS"))
@@ -4418,6 +4536,7 @@ jobs:
               override fun onPause() {
                   if (cur.isNotEmpty()) saveFields(cur)
                   voiceUi?.save()
+                  personaEt?.let { Cfg.prefs(this).edit().putString("persona", it.text.toString().trim()).apply() }
                   super.onPause()
               }
 
@@ -4977,10 +5096,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.2.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12
-          path: dist/Cerberus-v12.apk
+          name: Cerberus-v12.2
+          path: dist/Cerberus-v12.2.apk
