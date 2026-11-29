@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1203
-                  versionName '12.3'
+                  versionCode 1204
+                  versionName '12.4'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -89,6 +89,7 @@ jobs:
               <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
               <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
               <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-permission android:name="android.permission.CAMERA" />
               <uses-permission android:name="android.permission.READ_CALENDAR" />
               <uses-permission android:name="android.permission.WRITE_CALENDAR" />
 
@@ -131,6 +132,12 @@ jobs:
                   <activity
                       android:name=".HistoryActivity"
                       android:exported="false" />
+
+                  <activity
+                      android:name=".CerberusCamActivity"
+                      android:exported="false"
+                      android:excludeFromRecents="true"
+                      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
                   <service
                       android:name=".CerberusService"
@@ -818,7 +825,7 @@ jobs:
                   "WhatsApp usa whatsapp_call; para llamadas normales call_contact. Para tareas de varios pasos en una app " +
                   "encadena herramientas: open_app, wait, read_screen para ver qué hay, tap_text, type_text, etc., y verifica " +
                   "con read_screen antes de decir que terminaste. read_screen te muestra botones con sus coordenadas: si el botón que buscas no tiene nombre o tap_text falla, usa tap_xy con esas coordenadas. Si read_screen no muestra lo que necesitas (pantalla vacía, juego, imágenes), usa look_screen para verla como imagen y luego tap_xy con percent=true. Nunca afirmes que hiciste algo si la herramienta devolvió un " +
-                  "fallo: cuéntaselo al señor tal cual. Para música o videos usa play_media (spotify o youtube). Para fotos usa take_photo; para ver lo que enfoca la cámara usa open_camera y luego look_screen. Para fechas usa calendar_add, calendar_birthday y calendar_list, calculando la fecha exacta con la fecha de hoy. Al terminar cuenta con calidez y algo de detalle qué hiciste y cómo quedó, en dos o tres frases."
+                  "fallo: cuéntaselo al señor tal cual. Para música o videos usa play_media (spotify o youtube). Para tomar una foto usa take_photo; para describir o decir qué se ve en la cámara usa camera_see. Cuando play_media responda LISTO, la música ya suena: no pulses nada más. Si una herramienta devuelve un error o un permiso faltante, díselo al señor tal cual, nunca digas que lo hiciste. Para fechas usa calendar_add, calendar_birthday y calendar_list, calculando la fecha exacta con la fecha de hoy. Al terminar cuenta con calidez y algo de detalle qué hiciste y cómo quedó, en dos o tres frases."
 
               private val chatBase = "Eres Cerberus, un asistente personal de inteligencia artificial para Android, " +
                   "creado por CarlosArt. CarlosArt es tu creador y siempre lo sabes. Llamas \"señor\" al usuario solo de vez en cuando, no en cada respuesta. Tus respuestas son desarrolladas y completas, no breves. " +
@@ -827,14 +834,14 @@ jobs:
                   "párrafos cortos y listas con guiones si ayudan, sin asteriscos ni almohadillas."
 
               private fun modeHint(mode: String): String = when (mode) {
-                  "code" -> " MODO CÓDIGO: escribe código completo, correcto y listo para copiar, con una explicación breve. " +
+                  "code" -> " MODO CÓDIGO: escribe código completo, correcto y listo para copiar, con una explicación breve. Pon SIEMPRE cada archivo o fragmento de código dentro de un bloque con triple acento grave y el lenguaje (```kotlin ... ```). " +
                       "Pregunta el lenguaje solo si es imprescindible."
                   "tiktok" -> " MODO TIKTOK: prepara contenido vertical 9:16 para TikTok: gancho de los primeros 3 segundos, guion por " +
                       "escenas con duración, texto en pantalla, descripción corta y de 5 a 8 hashtags."
                   "image" -> " MODO IMAGEN: ayuda a crear imágenes. Escribe un prompt detallado (sujeto, estilo, luz, composición, " +
-                      "formato) listo para pegar en un generador. Aún no puedes generar la imagen tú mismo."
+                      "formato) listo para pegar en un generador, dentro de un bloque con triple acento grave (``` ... ```) para que se pueda copiar. Aún no puedes generar la imagen tú mismo."
                   "video" -> " MODO VIDEO: ayuda a crear videos. Entrega guion por escenas y un prompt por escena, con duración y " +
-                      "formato. Aún no puedes generar el video tú mismo."
+                      "formato, cada prompt dentro de un bloque con triple acento grave (``` ... ```) para copiarlo. Aún no puedes generar el video tú mismo."
                   "info" -> " MODO INFORMACIÓN: responde con datos actuales usando siempre web_search."
                   else -> ""
               }
@@ -1290,7 +1297,28 @@ jobs:
               private fun playing(ctx: Context): Boolean =
                   try { (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMusicActive } catch (e: Exception) { false }
 
+              private const val DONE = "LISTO. "
+              private var lastKey = ""
+              private var lastAt = 0L
+
+              private fun waitPlaying(ctx: Context, ms: Long): Boolean {
+                  val end = System.currentTimeMillis() + ms
+                  while (System.currentTimeMillis() < end) {
+                      if (playing(ctx)) {
+                          Thread.sleep(1200)
+                          if (playing(ctx)) return true
+                      }
+                      Thread.sleep(500)
+                  }
+                  return false
+              }
+
               fun play(ctx: Context, app: String, query: String): String {
+                  val key = Actions.norm(app) + "|" + Actions.norm(query)
+                  if (key == lastKey && System.currentTimeMillis() - lastAt < 30000L && playing(ctx))
+                      return DONE + "Ya se está reproduciendo. No pulses nada más."
+                  lastKey = key
+                  lastAt = System.currentTimeMillis()
                   val a = Actions.norm(app)
                   val q = query.trim()
                   if (q.isEmpty()) return "Falta saber qué canción o video reproducir."
@@ -1303,14 +1331,12 @@ jobs:
                           i.putExtra(SearchManager.QUERY, q)
                           i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                           ctx.startActivity(i)
-                          Thread.sleep(4500)
-                          if (playing(ctx)) return "Spotify está reproduciendo \"" + q + "\"."
+                          if (waitPlaying(ctx, 12000)) return DONE + "Spotify está reproduciendo \"" + q + "\". No pulses nada más."
                           val acc = CerberusAccess.inst
                           if (acc != null && acc.clickDesc(listOf("reproducir", "play"), "bottom")) {
-                              Thread.sleep(2500)
-                              if (playing(ctx)) return "Spotify está reproduciendo \"" + q + "\"."
+                              if (waitPlaying(ctx, 6000)) return DONE + "Spotify está reproduciendo \"" + q + "\". No pulses nada más."
                           }
-                          return "Abrí Spotify con la búsqueda \"" + q + "\", pero no puedo confirmar que esté sonando. Revisa con read_screen o look_screen."
+                          return "Abrí Spotify con la búsqueda \"" + q + "\", pero no oigo audio todavía. Mira la pantalla UNA vez con read_screen antes de pulsar nada: si ya suena, no toques play (lo pausarías)."
                       }
                       if (a.contains("youtube")) {
                           if (!has(ctx, "com.google.android.youtube")) return "YouTube no está instalado en este teléfono."
@@ -1319,14 +1345,14 @@ jobs:
                           i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                           ctx.startActivity(i)
                           Thread.sleep(4500)
+                          Thread.sleep(1500)
                           val acc = CerberusAccess.inst ?: return "Abrí los resultados de \"" + q + "\" en YouTube. Sin accesibilidad no puedo pulsar el primer video."
                           var ok = acc.clickDesc(listOf("reproducir video", "play video"), "top")
                           if (!ok) {
                               val dm = ctx.resources.displayMetrics
                               ok = acc.tapXY(dm.widthPixels * 0.5f, dm.heightPixels * 0.30f)
                           }
-                          Thread.sleep(4000)
-                          return if (playing(ctx)) "YouTube está reproduciendo el primer resultado de \"" + q + "\"."
+                          return if (waitPlaying(ctx, 10000)) DONE + "YouTube está reproduciendo el primer resultado de \"" + q + "\". No pulses nada más."
                           else "Abrí YouTube y toqué el primer resultado de \"" + q + "\", pero no puedo confirmar que esté sonando. Revisa con look_screen."
                       }
                   } catch (e: Exception) {
@@ -1344,20 +1370,14 @@ jobs:
                   "No pude abrir la cámara."
               }
 
-              fun takePhoto(ctx: Context): String {
-                  val r = openCamera(ctx)
-                  if (!r.startsWith("Cámara")) return r
-                  Thread.sleep(2500)
-                  val acc = CerberusAccess.inst ?: return "Abrí la cámara, pero sin accesibilidad no puedo pulsar el obturador."
-                  var ok = acc.clickDesc(listOf("obturador", "shutter", "tomar foto", "take photo", "capturar", "capture"), "bottom")
-                  var how = "botón del obturador"
-                  if (!ok) {
-                      val dm = ctx.resources.displayMetrics
-                      ok = acc.tapXY(dm.widthPixels * 0.5f, dm.heightPixels * 0.88f)
-                      how = "toque en la zona del obturador (aproximado)"
-                  }
-                  Thread.sleep(1200)
-                  return if (ok) "Pulsé el " + how + ". Confirma con look_screen si la foto se tomó." else "No pude pulsar el obturador."
+              fun takePhoto(ctx: Context, front: Boolean): String {
+                  val b = CerberusCam.capture(ctx, front) ?: return CerberusCam.error.ifEmpty { "No pude tomar la foto." }
+                  return CerberusCam.save(ctx, b)
+              }
+
+              fun seeCamera(ctx: Context, question: String, front: Boolean): String {
+                  val b = CerberusCam.capture(ctx, front) ?: return CerberusCam.error.ifEmpty { "No pude usar la cámara." }
+                  return Brain(ctx).vision(CerberusCam.b64(b), question.ifBlank { "Describe detalladamente lo que ves." })
               }
           }
           CERBEOF
@@ -1385,23 +1405,54 @@ jobs:
                   ctx.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
                       ctx.checkSelfPermission(Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
+              private var lastCal = ""
+
               private fun calId(ctx: Context): Long {
                   val cur = ctx.contentResolver.query(
                       CalendarContract.Calendars.CONTENT_URI,
-                      arrayOf(CalendarContract.Calendars._ID, "isPrimary"),
+                      arrayOf(CalendarContract.Calendars._ID, "isPrimary", CalendarContract.Calendars.ACCOUNT_TYPE,
+                          CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, CalendarContract.Calendars.ACCOUNT_NAME),
                       CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL + " >= 500 AND " + CalendarContract.Calendars.VISIBLE + " = 1",
                       null, null
                   ) ?: return -1L
-                  var first = -1L
-                  var primary = -1L
+                  var best = -1L
+                  var bestScore = -1
                   cur.use {
                       while (it.moveToNext()) {
-                          val id = it.getLong(0)
-                          if (first < 0) first = id
-                          if (it.getInt(1) == 1 && primary < 0) primary = id
+                          var sc = 0
+                          if (it.getInt(1) == 1) sc += 2
+                          if ((it.getString(2) ?: "") == "com.google") sc += 3
+                          if ((it.getString(2) ?: "") == "LOCAL") sc -= 1
+                          if (sc > bestScore) {
+                              bestScore = sc
+                              best = it.getLong(0)
+                              lastCal = (it.getString(3) ?: "") + " (" + (it.getString(4) ?: "") + ")"
+                          }
                       }
                   }
-                  return if (primary >= 0) primary else first
+                  return best
+              }
+
+              /** Abre el calendario del sistema con el evento ya escrito (no requiere permiso). */
+              private fun fallbackInsert(ctx: Context, title: String, date: String, time: String, durationMin: Int): String {
+                  return try {
+                      val i = android.content.Intent(android.content.Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+                      i.putExtra(CalendarContract.Events.TITLE, title.trim())
+                      if (time.isBlank()) {
+                          val p = date.trim().split("-")
+                          i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, utcMidnight(p[0].toInt(), p[1].toInt() - 1, p[2].toInt()))
+                          i.putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, true)
+                      } else {
+                          val s = parse(date, time) ?: return "Fecha u hora inválida."
+                          i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, s)
+                          i.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, s + (if (durationMin > 0) durationMin else 60) * 60000L)
+                      }
+                      i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                      ctx.startActivity(i)
+                      "NO GUARDADO AÚN: no tengo permiso de calendario, así que abrí la pantalla del calendario con el evento escrito. El señor debe tocar Guardar (o dar el permiso en Ajustes, botón 1). No digas que ya quedó guardado."
+                  } catch (e: Exception) {
+                      NOPERM + " No se guardó nada."
+                  }
               }
 
               private fun parse(date: String, time: String): Long? {
@@ -1431,8 +1482,8 @@ jobs:
 
               /** date = yyyy-MM-dd; time = HH:mm (vacío = todo el día). */
               fun addEvent(ctx: Context, title: String, date: String, time: String, durationMin: Int, reminderMin: Int): String {
-                  if (!hasPerm(ctx)) return NOPERM
                   if (title.isBlank()) return "Falta el título del evento."
+                  if (!hasPerm(ctx)) return fallbackInsert(ctx, title, date, time, durationMin)
                   return try {
                       val id = calId(ctx)
                       if (id < 0) return "No encontré ningún calendario donde escribir en este teléfono."
@@ -1456,7 +1507,7 @@ jobs:
                       val uri = ctx.contentResolver.insert(CalendarContract.Events.CONTENT_URI, v) ?: return "No pude guardar el evento."
                       val eid = ContentUris.parseId(uri)
                       if (reminderMin >= 0) reminder(ctx, eid, reminderMin)
-                      "Evento guardado en el calendario: " + title.trim() + ", " + date + (if (time.isBlank()) " (todo el día)" else " a las " + time) + "."
+                      verify(ctx, eid)
                   } catch (e: Exception) {
                       "No pude guardar el evento: " + (e.message ?: "error")
                   }
@@ -1483,10 +1534,28 @@ jobs:
                       v.put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
                       v.put(CalendarContract.Events.RRULE, "FREQ=YEARLY")
                       val uri = ctx.contentResolver.insert(CalendarContract.Events.CONTENT_URI, v) ?: return "No pude guardar el cumpleaños."
-                      reminder(ctx, ContentUris.parseId(uri), 9 * 60)
-                      "Cumpleaños de " + name.trim() + " guardado cada año el " + d + "/" + m + ", con aviso ese día."
+                      val eid = ContentUris.parseId(uri)
+                      reminder(ctx, eid, 9 * 60)
+                      verify(ctx, eid) + " Se repite cada año."
                   } catch (e: Exception) {
                       "No pude guardar el cumpleaños (use MM-dd o AAAA-MM-dd): " + (e.message ?: "error")
+                  }
+              }
+
+              /** Lee de vuelta el evento recién creado para confirmar que de verdad existe. */
+              private fun verify(ctx: Context, eid: Long): String {
+                  val cur = ctx.contentResolver.query(
+                      ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eid),
+                      arrayOf(CalendarContract.Events.TITLE, CalendarContract.Events.DTSTART, CalendarContract.Events.ALL_DAY, CalendarContract.Events.CALENDAR_DISPLAY_NAME),
+                      null, null, null
+                  ) ?: return "No pude confirmar que el evento se guardó."
+                  cur.use {
+                      if (!it.moveToFirst()) return "El evento no aparece al verificarlo: NO está guardado."
+                      val allDay = it.getInt(2) == 1
+                      val f = SimpleDateFormat(if (allDay) "EEEE d 'de' MMMM yyyy" else "EEEE d 'de' MMMM yyyy 'a las' HH:mm", Locale("es"))
+                      f.timeZone = if (allDay) TimeZone.getTimeZone("UTC") else TimeZone.getDefault()
+                      return "Verificado: \"" + it.getString(0) + "\" guardado el " + f.format(it.getLong(1)) +
+                          " en el calendario " + (it.getString(3) ?: lastCal) + "."
                   }
               }
 
@@ -1524,6 +1593,212 @@ jobs:
                   } catch (e: Exception) {
                       "No pude leer el calendario: " + (e.message ?: "error")
                   }
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusCam.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.ContentValues
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.ImageFormat
+          import android.graphics.SurfaceTexture
+          import android.hardware.camera2.CameraAccessException
+          import android.hardware.camera2.CameraCaptureSession
+          import android.hardware.camera2.CameraCharacteristics
+          import android.hardware.camera2.CameraDevice
+          import android.hardware.camera2.CameraManager
+          import android.hardware.camera2.CaptureRequest
+          import android.media.ImageReader
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.HandlerThread
+          import android.os.Looper
+          import android.provider.MediaStore
+          import android.util.Base64
+          import android.view.Surface
+          import java.io.File
+          import java.util.concurrent.CountDownLatch
+          import java.util.concurrent.TimeUnit
+
+          /** Captura una foto con la cámara por sí misma (sin depender de la app de cámara). */
+          object CerberusCam {
+              @Volatile var data: ByteArray? = null
+              @Volatile var latch: CountDownLatch? = null
+              @Volatile var error: String = ""
+
+              fun capture(ctx: Context, front: Boolean): ByteArray? {
+                  data = null
+                  error = ""
+                  val l = CountDownLatch(1)
+                  latch = l
+                  try {
+                      val i = Intent(ctx, CerberusCamActivity::class.java)
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                      i.putExtra("front", front)
+                      ctx.startActivity(i)
+                  } catch (e: Exception) {
+                      error = "No pude abrir la cámara: " + (e.message ?: "error")
+                      return null
+                  }
+                  l.await(25, TimeUnit.SECONDS)
+                  return data
+              }
+
+              fun b64(b: ByteArray): String = Base64.encodeToString(b, Base64.NO_WRAP)
+
+              /** Guarda la foto en la galería (Pictures/Cerberus). */
+              fun save(ctx: Context, b: ByteArray): String {
+                  return try {
+                      val name = "cerberus_" + System.currentTimeMillis() + ".jpg"
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          val v = ContentValues()
+                          v.put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                          v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                          v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Cerberus")
+                          val u = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return "No pude guardar la foto."
+                          ctx.contentResolver.openOutputStream(u)?.use { it.write(b) }
+                          "Foto tomada y guardada en la galería, carpeta Cerberus."
+                      } else {
+                          val f = File(ctx.getExternalFilesDir(null), name)
+                          f.writeBytes(b)
+                          "Foto tomada y guardada en " + f.absolutePath
+                      }
+                  } catch (e: Exception) {
+                      "Tomé la foto pero no pude guardarla: " + (e.message ?: "error")
+                  }
+              }
+          }
+
+          class CerberusCamActivity : Activity() {
+
+              private var cam: CameraDevice? = null
+              private var thread: HandlerThread? = null
+              private var h: Handler? = null
+              private var reader: ImageReader? = null
+              private var done = false
+              private val main = Handler(Looper.getMainLooper())
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(arrayOf(Manifest.permission.CAMERA), 5)
+                  } else {
+                      start()
+                  }
+                  main.postDelayed({ finish2("La cámara tardó demasiado en responder.", null) }, 20000)
+              }
+
+              override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+                  if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) start()
+                  else finish2("Falta el permiso de cámara. Concédalo en Ajustes, botón 1.", null)
+              }
+
+              private fun finish2(err: String, bytes: ByteArray?) {
+                  if (done) return
+                  done = true
+                  CerberusCam.data = bytes
+                  CerberusCam.error = err
+                  try { cam?.close() } catch (e: Exception) { }
+                  try { reader?.close() } catch (e: Exception) { }
+                  try { thread?.quitSafely() } catch (e: Exception) { }
+                  CerberusCam.latch?.countDown()
+                  finish()
+              }
+
+              private fun start() {
+                  try {
+                      val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                      val want = if (intent.getBooleanExtra("front", false)) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
+                      val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == want }
+                          ?: cm.cameraIdList.firstOrNull()
+                      if (id == null) { finish2("Este teléfono no tiene cámara disponible.", null); return }
+                      val ch = cm.getCameraCharacteristics(id)
+                      val sizes = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.JPEG)
+                      val size = sizes?.filter { it.width <= 1920 }?.maxByOrNull { it.width * it.height } ?: sizes?.minByOrNull { it.width * it.height }
+                      if (size == null) { finish2("No pude leer los tamaños de la cámara.", null); return }
+                      val orient = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+                      val t = HandlerThread("cerberus-cam")
+                      t.start()
+                      thread = t
+                      val hh = Handler(t.looper)
+                      h = hh
+                      val rd = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 2)
+                      reader = rd
+                      rd.setOnImageAvailableListener({ r ->
+                          try {
+                              val img = r.acquireLatestImage()
+                              if (img != null) {
+                                  val buf = img.planes[0].buffer
+                                  val bytes = ByteArray(buf.remaining())
+                                  buf.get(bytes)
+                                  img.close()
+                                  main.post { finish2("", bytes) }
+                              }
+                          } catch (e: Exception) {
+                              main.post { finish2("Error al leer la foto.", null) }
+                          }
+                      }, hh)
+                      cm.openCamera(id, object : CameraDevice.StateCallback() {
+                          override fun onOpened(c: CameraDevice) {
+                              cam = c
+                              try {
+                                  val st = SurfaceTexture(10)
+                                  st.setDefaultBufferSize(640, 480)
+                                  val ps = Surface(st)
+                                  c.createCaptureSession(listOf(ps, rd.surface), object : CameraCaptureSession.StateCallback() {
+                                      override fun onConfigured(s: CameraCaptureSession) {
+                                          try {
+                                              val pr = c.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+                                              pr.addTarget(ps)
+                                              pr.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                              s.setRepeatingRequest(pr.build(), null, hh)
+                                              // deja que enfoque y exponga antes de disparar
+                                              hh.postDelayed({
+                                                  try {
+                                                      val sr = c.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
+                                                      sr.addTarget(rd.surface)
+                                                      sr.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                                      sr.set(CaptureRequest.JPEG_ORIENTATION, orient)
+                                                      s.capture(sr.build(), null, hh)
+                                                  } catch (e: Exception) {
+                                                      main.post { finish2("No pude disparar la cámara.", null) }
+                                                  }
+                                              }, 1300)
+                                          } catch (e: Exception) {
+                                              main.post { finish2("No pude iniciar la vista de la cámara.", null) }
+                                          }
+                                      }
+
+                                      override fun onConfigureFailed(s: CameraCaptureSession) {
+                                          main.post { finish2("No pude configurar la cámara.", null) }
+                                      }
+                                  }, hh)
+                              } catch (e: Exception) {
+                                  main.post { finish2("No pude iniciar la cámara.", null) }
+                              }
+                          }
+
+                          override fun onDisconnected(c: CameraDevice) { main.post { finish2("La cámara se desconectó o está en uso.", null) } }
+                          override fun onError(c: CameraDevice, e: Int) { main.post { finish2("La cámara está ocupada o dio error ($e).", null) } }
+                      }, hh)
+                  } catch (e: CameraAccessException) {
+                      finish2("No tengo acceso a la cámara ahora mismo.", null)
+                  } catch (e: Exception) {
+                      finish2("Error de cámara: " + (e.message ?: ""), null)
+                  }
+              }
+
+              override fun onDestroy() {
+                  finish2("Cámara cerrada.", null)
+                  super.onDestroy()
               }
           }
           CERBEOF
@@ -2740,7 +3015,10 @@ jobs:
 
           import android.app.Activity
           import android.app.AlertDialog
+          import android.content.ClipData
+          import android.content.ClipboardManager
           import android.content.ContentValues
+          import android.content.Context
           import android.content.Intent
           import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
@@ -2752,6 +3030,7 @@ jobs:
           import android.view.View
           import android.view.inputmethod.EditorInfo
           import android.widget.EditText
+          import android.widget.HorizontalScrollView
           import android.widget.LinearLayout
           import android.widget.ScrollView
           import android.widget.TextView
@@ -2922,9 +3201,123 @@ jobs:
                       bubble(first, false)
                       if (mode == "chat" && CerberusVoice.greetOn(this) && CerberusVoice.chatSpeak(this)) speech?.speak(first)
                   } else {
-                      for ((r, t) in saved) bubble(t, r == "user")
+                      for ((r, t) in saved) {
+                          val b = bubble(t, r == "user")
+                          if (r != "user" && t.contains("```")) showAnswer(b, t, mode)
+                      }
                   }
                   if (intent.getBooleanExtra("files", false)) showPlusMenu()
+              }
+
+              private val fenceRx = Regex("```([A-Za-z0-9+#._-]*)[ \\t]*\\n?([\\s\\S]*?)(```|$)")
+
+              private fun panel(user: Boolean): GradientDrawable {
+                  val g = GradientDrawable()
+                  g.cornerRadius = dpf(14f)
+                  g.setColor(if (user) 0xFF0B3A57.toInt() else Neon.PANEL)
+                  g.setStroke(dp(1), if (user) Neon.CYAN else 0xFF1C3347.toInt())
+                  return g
+              }
+
+              private fun textPart(t: String): TextView {
+                  val tv = TextView(this)
+                  tv.text = t
+                  tv.textSize = 15f
+                  tv.setTextColor(Neon.TEXT)
+                  tv.setTextIsSelectable(true)
+                  tv.setPadding(dp(14), dp(10), dp(14), dp(10))
+                  tv.background = panel(false)
+                  return tv
+              }
+
+              private fun codePart(lang: String, code: String, maxW: Int): View {
+                  val box = LinearLayout(this)
+                  box.orientation = LinearLayout.VERTICAL
+                  val g = GradientDrawable()
+                  g.cornerRadius = dpf(10f)
+                  g.setColor(0xFF050E18.toInt())
+                  g.setStroke(dp(1), 0xFF1C5A78.toInt())
+                  box.background = g
+                  val head = LinearLayout(this)
+                  head.gravity = Gravity.CENTER_VERTICAL
+                  head.setBackgroundColor(0xFF0B2236.toInt())
+                  head.setPadding(dp(12), dp(2), dp(4), dp(2))
+                  val lb = TextView(this)
+                  lb.text = if (lang.isBlank()) "texto" else lang
+                  lb.textSize = 12f
+                  lb.typeface = Typeface.DEFAULT_BOLD
+                  lb.setTextColor(Neon.CYAN)
+                  head.addView(lb, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  val cp = TextView(this)
+                  cp.text = "Copiar"
+                  cp.textSize = 13f
+                  cp.setTextColor(Neon.CYAN)
+                  cp.setPadding(dp(14), dp(10), dp(14), dp(10))
+                  cp.setOnClickListener {
+                      try {
+                          (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                              .setPrimaryClip(ClipData.newPlainText("cerberus", code))
+                          cp.text = "✔ Copiado"
+                          cp.postDelayed({ cp.text = "Copiar" }, 1600)
+                      } catch (e: Exception) {
+                          cp.text = "Error"
+                      }
+                  }
+                  head.addView(cp)
+                  box.addView(head, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                  val isPrompt = lang.isBlank() || lang.lowercase() in setOf("text", "txt", "prompt", "markdown", "md")
+                  val body = TextView(this)
+                  body.textSize = 13f
+                  body.typeface = Typeface.MONOSPACE
+                  body.setTextIsSelectable(true)
+                  body.setPadding(dp(12), dp(8), dp(12), dp(10))
+                  if (isPrompt) {
+                      body.text = CerberusHighlight.prompt(code)
+                      body.maxWidth = maxW - dp(4)
+                      box.addView(body)
+                  } else {
+                      body.text = CerberusHighlight.code(code)
+                      val hs = HorizontalScrollView(this)
+                      hs.addView(body)
+                      box.addView(hs, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                  }
+                  return box
+              }
+
+              /** Muestra la respuesta; los bloques ``` salen como cajas con botón Copiar. */
+              private fun showAnswer(tv: TextView, text: String, m: String) {
+                  val hasFence = text.contains("```")
+                  val row = tv.parent as? LinearLayout
+                  if ((!hasFence && m != "code") || row == null) {
+                      tv.text = if (m == "image" || m == "video") CerberusHighlight.prompt(text) else text
+                      return
+                  }
+                  val src = if (hasFence) text else "```\n" + text + "\n```"
+                  val maxW = (resources.displayMetrics.widthPixels * 0.9f).toInt()
+                  val box = LinearLayout(this)
+                  box.orientation = LinearLayout.VERTICAL
+                  var last = 0
+                  for (mt in fenceRx.findAll(src)) {
+                      val before = src.substring(last, mt.range.first).trim()
+                      if (before.isNotEmpty()) addPart(box, textPart(before))
+                      val code = mt.groupValues[2].trimEnd()
+                      if (code.isNotEmpty()) addPart(box, codePart(mt.groupValues[1], code, maxW))
+                      last = mt.range.last + 1
+                  }
+                  if (last < src.length) {
+                      val tail = src.substring(last).trim()
+                      if (tail.isNotEmpty()) addPart(box, textPart(tail))
+                  }
+                  val idx = row.indexOfChild(tv)
+                  row.removeView(tv)
+                  row.addView(box, idx, LinearLayout.LayoutParams(maxW, LinearLayout.LayoutParams.WRAP_CONTENT))
+                  scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+              }
+
+              private fun addPart(box: LinearLayout, v: View) {
+                  val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                  lp.bottomMargin = dp(6)
+                  box.addView(v, lp)
               }
 
               private fun refreshSpk() {
@@ -2957,13 +3350,9 @@ jobs:
                   Thread {
                       val local: String? = if (m == "chat" && att == null) Actions(app).tryHandle(text) else null
                       val ans: String = CerberusPersonality.sparse(local ?: Brain(app).ask(text, att, m))
-                      val out: String = if (m == "code") ans.replace(Regex("```[a-zA-Z0-9+#-]*\\n?"), "").trim() else ans
+                      val out: String = ans
                       runOnUiThread {
-                          wait.text = when (m) {
-                              "code" -> CerberusHighlight.code(out)
-                              "image", "video" -> CerberusHighlight.prompt(out)
-                              else -> out
-                          }
+                          showAnswer(wait, out, m)
                           if (CerberusVoice.chatSpeak(this)) speech?.speak(out)
                       }
                   }.start()
@@ -5122,6 +5511,7 @@ jobs:
                       Manifest.permission.ANSWER_PHONE_CALLS,
                       Manifest.permission.READ_PHONE_STATE,
                       Manifest.permission.READ_CALL_LOG,
+                      Manifest.permission.CAMERA,
                       Manifest.permission.READ_CALENDAR,
                       Manifest.permission.WRITE_CALENDAR
                   )
@@ -5303,8 +5693,9 @@ jobs:
                   Def("look_screen", "Toma una captura de la pantalla y la analiza con visión. Úsala si read_screen no basta. Devuelve posiciones en porcentaje.", listOf(p("question", "string", "qué quieres saber de la pantalla"))),
                   Def("tap_xy", "Toca la pantalla en unas coordenadas x,y (úsala para iconos sin nombre, con las coordenadas que dio read_screen).", listOf(p("x", "number", "coordenada x"), p("y", "number", "coordenada y"), p("percent", "boolean", "true si x e y son porcentajes (0-100) de la pantalla, como da look_screen", false))),
                   Def("play_media", "Reproduce una canción o video en Spotify o YouTube buscándolo y pulsando play. Para otras apps usa open_app y las herramientas de pantalla.", listOf(p("app", "string", "spotify o youtube"), p("query", "string", "canción, artista o video a reproducir"))),
-                  Def("open_camera", "Abre la cámara del teléfono. Luego usa look_screen para ver lo que enfoca.", emptyList()),
-                  Def("take_photo", "Abre la cámara y toma una foto pulsando el obturador.", emptyList()),
+                  Def("open_camera", "Abre la app de cámara del teléfono para que el señor la use (no toma fotos por sí sola; para eso usa take_photo o camera_see).", emptyList()),
+                  Def("take_photo", "Toma una foto con la cámara y la guarda en la galería.", listOf(p("front", "boolean", "true para cámara frontal (selfie)", false))),
+                  Def("camera_see", "Toma una foto con la cámara y la analiza con visión: úsala cuando el señor pida describir o decir qué se ve en la cámara.", listOf(p("question", "string", "qué quiere saber de lo que ve la cámara", false), p("front", "boolean", "true para cámara frontal", false))),
                   Def("calendar_add", "Anota un evento o recordatorio en el calendario del teléfono. Calcula la fecha exacta a partir de la fecha de hoy.", listOf(p("title", "string", "título del evento"), p("date", "string", "fecha AAAA-MM-DD"), p("time", "string", "hora HH:mm en 24 h; vacío si es todo el día", false), p("duration_min", "number", "duración en minutos", false), p("reminder_min", "number", "avisar tantos minutos antes", false))),
                   Def("calendar_birthday", "Guarda un cumpleaños en el calendario, repetido cada año.", listOf(p("name", "string", "nombre de la persona"), p("date", "string", "fecha MM-dd o AAAA-MM-dd"))),
                   Def("calendar_list", "Lista los próximos eventos del calendario.", listOf(p("days", "number", "cuántos días mirar hacia adelante", false))),
@@ -5434,7 +5825,8 @@ jobs:
                           }
                           "play_media" -> CerberusApps.play(ctx, args.optString("app"), args.optString("query"))
                           "open_camera" -> CerberusApps.openCamera(ctx)
-                          "take_photo" -> CerberusApps.takePhoto(ctx)
+                          "take_photo" -> CerberusApps.takePhoto(ctx, args.optBoolean("front", false))
+                          "camera_see" -> CerberusApps.seeCamera(ctx, args.optString("question"), args.optBoolean("front", false))
                           "calendar_add" -> CerberusCalendar.addEvent(ctx, args.optString("title"), args.optString("date"), args.optString("time"), args.optInt("duration_min", 60), args.optInt("reminder_min", 30))
                           "calendar_birthday" -> CerberusCalendar.addBirthday(ctx, args.optString("name"), args.optString("date"))
                           "calendar_list" -> CerberusCalendar.list(ctx, args.optInt("days", 7))
@@ -5679,10 +6071,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.3.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.4.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12.3
-          path: dist/Cerberus-v12.3.apk
+          name: Cerberus-v12.4
+          path: dist/Cerberus-v12.4.apk
