@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1204
-                  versionName '12.4'
+                  versionCode 1206
+                  versionName '12.6'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -825,7 +825,7 @@ jobs:
                   "WhatsApp usa whatsapp_call; para llamadas normales call_contact. Para tareas de varios pasos en una app " +
                   "encadena herramientas: open_app, wait, read_screen para ver qué hay, tap_text, type_text, etc., y verifica " +
                   "con read_screen antes de decir que terminaste. read_screen te muestra botones con sus coordenadas: si el botón que buscas no tiene nombre o tap_text falla, usa tap_xy con esas coordenadas. Si read_screen no muestra lo que necesitas (pantalla vacía, juego, imágenes), usa look_screen para verla como imagen y luego tap_xy con percent=true. Nunca afirmes que hiciste algo si la herramienta devolvió un " +
-                  "fallo: cuéntaselo al señor tal cual. Para música o videos usa play_media (spotify o youtube). Para tomar una foto usa take_photo; para describir o decir qué se ve en la cámara usa camera_see. Cuando play_media responda LISTO, la música ya suena: no pulses nada más. Si una herramienta devuelve un error o un permiso faltante, díselo al señor tal cual, nunca digas que lo hiciste. Para fechas usa calendar_add, calendar_birthday y calendar_list, calculando la fecha exacta con la fecha de hoy. Al terminar cuenta con calidez y algo de detalle qué hiciste y cómo quedó, en dos o tres frases."
+                  "fallo: cuéntaselo al señor tal cual. Para música o videos usa play_media (spotify o youtube). Para tomar una foto usa take_photo; para describir o decir qué se ve en la cámara usa camera_see. Cuando play_media responda LISTO, la música ya suena: no pulses nada más, y dile al señor que mientras suena la música me active tocando el orbe flotante (el micrófono continuo pausaría la música). Si una herramienta devuelve un error o un permiso faltante, díselo al señor tal cual, nunca digas que lo hiciste. Para fechas usa calendar_add, calendar_birthday y calendar_list, calculando la fecha exacta con la fecha de hoy. Al terminar cuenta con calidez y algo de detalle qué hiciste y cómo quedó, en dos o tres frases."
 
               private val chatBase = "Eres Cerberus, un asistente personal de inteligencia artificial para Android, " +
                   "creado por CarlosArt. CarlosArt es tu creador y siempre lo sabes. Llamas \"señor\" al usuario solo de vez en cuando, no en cada respuesta. Tus respuestas son desarrolladas y completas, no breves. " +
@@ -1167,6 +1167,37 @@ jobs:
                   return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
               }
 
+              /** Toca el elemento cuyo texto/descripción contiene más de las palabras dadas (p. ej. el video del artista pedido). */
+              fun clickBest(terms: List<String>): String? {
+                  val root = rootInActiveWindow ?: return null
+                  val all = ArrayList<AccessibilityNodeInfo>()
+                  walk(root, all)
+                  val nt = terms.map { Actions.norm(it) }.filter { it.length >= 2 }
+                  if (nt.isEmpty()) return null
+                  val minTop = (resources.displayMetrics.heightPixels * 0.12f).toInt()
+                  val r = Rect()
+                  var best: AccessibilityNodeInfo? = null
+                  var bestKey = Long.MIN_VALUE
+                  var bestScore = 0
+                  var bestLabel = ""
+                  for (n in all) {
+                      val raw = (n.contentDescription ?: n.text ?: "").toString()
+                      val label = Actions.norm(raw)
+                      if (label.length < 12) continue
+                      if (label.contains("anuncio") || label.contains("patrocin") || label.contains("sponsored") || label.contains("shorts")) continue
+                      n.getBoundsInScreen(r)
+                      if (r.top < minTop || r.height() < 40) continue
+                      val score = nt.count { label.contains(it) }
+                      if (score == 0) continue
+                      val key = score * 1000000L - r.top
+                      if (key > bestKey) { bestKey = key; best = n; bestScore = score; bestLabel = raw }
+                  }
+                  var n: AccessibilityNodeInfo? = best
+                  while (n != null && !n.isClickable) n = n.parent
+                  val target = n ?: best ?: return null
+                  return if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) bestLabel.take(80) + " (coincidencias: " + bestScore + ")" else null
+              }
+
               fun clickId(id: String): Boolean {
                   val root = rootInActiveWindow ?: return false
                   val l = root.findAccessibilityNodeInfosByViewId(id)
@@ -1298,6 +1329,10 @@ jobs:
                   try { (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMusicActive } catch (e: Exception) { false }
 
               private const val DONE = "LISTO. "
+              /** Mientras suena música iniciada por Cerberus, el servicio no escucha sin parar (el micrófono pausaría la música). */
+              @Volatile var hold = false
+
+              fun musicActive(ctx: Context): Boolean = playing(ctx)
               private var lastKey = ""
               private var lastAt = 0L
 
@@ -1331,10 +1366,10 @@ jobs:
                           i.putExtra(SearchManager.QUERY, q)
                           i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                           ctx.startActivity(i)
-                          if (waitPlaying(ctx, 12000)) return DONE + "Spotify está reproduciendo \"" + q + "\". No pulses nada más."
+                          if (waitPlaying(ctx, 12000)) { hold = true; return DONE + "Spotify está reproduciendo \"" + q + "\". No pulses nada más." }
                           val acc = CerberusAccess.inst
                           if (acc != null && acc.clickDesc(listOf("reproducir", "play"), "bottom")) {
-                              if (waitPlaying(ctx, 6000)) return DONE + "Spotify está reproduciendo \"" + q + "\". No pulses nada más."
+                              if (waitPlaying(ctx, 6000)) { hold = true; return DONE + "Spotify está reproduciendo \"" + q + "\". No pulses nada más." }
                           }
                           return "Abrí Spotify con la búsqueda \"" + q + "\", pero no oigo audio todavía. Mira la pantalla UNA vez con read_screen antes de pulsar nada: si ya suena, no toques play (lo pausarías)."
                       }
@@ -1347,12 +1382,16 @@ jobs:
                           Thread.sleep(4500)
                           Thread.sleep(1500)
                           val acc = CerberusAccess.inst ?: return "Abrí los resultados de \"" + q + "\" en YouTube. Sin accesibilidad no puedo pulsar el primer video."
-                          var ok = acc.clickDesc(listOf("reproducir video", "play video"), "top")
+                          val stop = setOf("de", "la", "el", "los", "las", "y", "en", "un", "una", "del", "musica", "cancion", "video", "videos", "tema", "reproduce", "ponme", "pon", "quiero", "escuchar", "oficial", "con")
+                          val toks = Actions.norm(q).split(" ").filter { it.length >= 2 && it !in stop }
+                          val picked = acc.clickBest(toks)
+                          var ok = picked != null
+                          if (!ok) ok = acc.clickDesc(listOf("reproducir video", "play video"), "top")
                           if (!ok) {
                               val dm = ctx.resources.displayMetrics
                               ok = acc.tapXY(dm.widthPixels * 0.5f, dm.heightPixels * 0.30f)
                           }
-                          return if (waitPlaying(ctx, 10000)) DONE + "YouTube está reproduciendo el primer resultado de \"" + q + "\". No pulses nada más."
+                          return if (waitPlaying(ctx, 10000)) { hold = true; DONE + "YouTube está reproduciendo" + (if (picked != null) " el video elegido (" + picked + ")" else " el primer resultado") + " de \"" + q + "\". No pulses nada más." }
                           else "Abrí YouTube y toqué el primer resultado de \"" + q + "\", pero no puedo confirmar que esté sonando. Revisa con look_screen."
                       }
                   } catch (e: Exception) {
@@ -1607,13 +1646,14 @@ jobs:
           import android.content.Intent
           import android.content.pm.PackageManager
           import android.graphics.ImageFormat
-          import android.graphics.SurfaceTexture
           import android.hardware.camera2.CameraAccessException
           import android.hardware.camera2.CameraCaptureSession
           import android.hardware.camera2.CameraCharacteristics
           import android.hardware.camera2.CameraDevice
           import android.hardware.camera2.CameraManager
           import android.hardware.camera2.CaptureRequest
+          import android.hardware.camera2.CaptureResult
+          import android.hardware.camera2.TotalCaptureResult
           import android.media.ImageReader
           import android.os.Build
           import android.os.Bundle
@@ -1622,7 +1662,6 @@ jobs:
           import android.os.Looper
           import android.provider.MediaStore
           import android.util.Base64
-          import android.view.Surface
           import java.io.File
           import java.util.concurrent.CountDownLatch
           import java.util.concurrent.TimeUnit
@@ -1682,6 +1721,7 @@ jobs:
               private var thread: HandlerThread? = null
               private var h: Handler? = null
               private var reader: ImageReader? = null
+              private var prev: ImageReader? = null
               private var done = false
               private val main = Handler(Looper.getMainLooper())
 
@@ -1692,7 +1732,7 @@ jobs:
                   } else {
                       start()
                   }
-                  main.postDelayed({ finish2("La cámara tardó demasiado en responder.", null) }, 20000)
+                  main.postDelayed({ finish2("La cámara tardó demasiado en responder.", null) }, 25000)
               }
 
               override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -1708,6 +1748,7 @@ jobs:
                   CerberusCam.error = err
                   try { cam?.close() } catch (e: Exception) { }
                   try { reader?.close() } catch (e: Exception) { }
+                  try { prev?.close() } catch (e: Exception) { }
                   try { thread?.quitSafely() } catch (e: Exception) { }
                   CerberusCam.latch?.countDown()
                   finish()
@@ -1750,28 +1791,54 @@ jobs:
                           override fun onOpened(c: CameraDevice) {
                               cam = c
                               try {
-                                  val st = SurfaceTexture(10)
-                                  st.setDefaultBufferSize(640, 480)
-                                  val ps = Surface(st)
-                                  c.createCaptureSession(listOf(ps, rd.surface), object : CameraCaptureSession.StateCallback() {
+                                  // vista previa "invisible" que sí se consume: sin esto la cámara se atasca y la foto sale oscura
+                                  val ys = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.YUV_420_888)
+                                  val psz = ys?.minByOrNull { Math.abs(it.width * it.height - 640 * 480) } ?: size
+                                  val pr = ImageReader.newInstance(psz.width, psz.height, ImageFormat.YUV_420_888, 2)
+                                  prev = pr
+                                  pr.setOnImageAvailableListener({ r2 ->
+                                      try { r2.acquireLatestImage()?.close() } catch (e: Exception) { }
+                                  }, hh)
+                                  val t0 = System.currentTimeMillis()
+                                  c.createCaptureSession(listOf(pr.surface, rd.surface), object : CameraCaptureSession.StateCallback() {
                                       override fun onConfigured(s: CameraCaptureSession) {
-                                          try {
-                                              val pr = c.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
-                                              pr.addTarget(ps)
-                                              pr.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                                              s.setRepeatingRequest(pr.build(), null, hh)
-                                              // deja que enfoque y exponga antes de disparar
-                                              hh.postDelayed({
+                                          var fired = false
+                                          val fire = {
+                                              if (!fired) {
+                                                  fired = true
                                                   try {
                                                       val sr = c.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
                                                       sr.addTarget(rd.surface)
+                                                      sr.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                                                      sr.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
                                                       sr.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                                                       sr.set(CaptureRequest.JPEG_ORIENTATION, orient)
+                                                      sr.set(CaptureRequest.JPEG_QUALITY, 90.toByte())
                                                       s.capture(sr.build(), null, hh)
                                                   } catch (e: Exception) {
                                                       main.post { finish2("No pude disparar la cámara.", null) }
                                                   }
-                                              }, 1300)
+                                              }
+                                          }
+                                          try {
+                                              val rq = c.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+                                              rq.addTarget(pr.surface)
+                                              rq.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                                              rq.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                                              rq.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                              s.setRepeatingRequest(rq.build(), object : CameraCaptureSession.CaptureCallback() {
+                                                  override fun onCaptureCompleted(sess: CameraCaptureSession, req: CaptureRequest, res: TotalCaptureResult) {
+                                                      val ae = res.get(CaptureResult.CONTROL_AE_STATE)
+                                                      val af = res.get(CaptureResult.CONTROL_AF_STATE)
+                                                      val aeOk = ae == null || ae == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
+                                                          ae == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED || ae == CaptureResult.CONTROL_AE_STATE_LOCKED
+                                                      val afOk = af == null || af == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED ||
+                                                          af == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED || af == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
+                                                      if (System.currentTimeMillis() - t0 > 2200 && aeOk && afOk) fire()
+                                                  }
+                                              }, hh)
+                                              // tope de seguridad: dispara aunque no confirme enfoque
+                                              hh.postDelayed({ fire() }, 5000)
                                           } catch (e: Exception) {
                                               main.post { finish2("No pude iniciar la vista de la cámara.", null) }
                                           }
@@ -1813,6 +1880,7 @@ jobs:
           import android.graphics.Paint
           import android.graphics.PixelFormat
           import android.graphics.RadialGradient
+          import android.graphics.RectF
           import android.graphics.Shader
           import android.os.Build
           import android.os.IBinder
@@ -1835,25 +1903,62 @@ jobs:
               private class Orb(c: Context) : View(c) {
                   private val p = Paint(Paint.ANTI_ALIAS_FLAG)
                   private val d = c.resources.displayMetrics.density
+                  private val rc = RectF()
+
                   override fun onDraw(cv: Canvas) {
                       val w = width / 2f
-                      val t = System.currentTimeMillis() / 400.0
+                      val now = System.currentTimeMillis()
+                      val t = now / 1000.0
                       val lvl = Bus.level.coerceIn(0f, 1f)
-                      val pulse = (0.5 + 0.5 * sin(t)).toFloat()
+                      val talking = System.nanoTime() - Bus.kickAt < 300_000_000L
+                      val open = if (talking) (0.45 + 0.55 * sin(t * 26.0)).toFloat() else lvl * 0.6f
+                      val pulse = (0.5 + 0.5 * sin(t * 2.5)).toFloat()
+                      // halo
                       p.style = Paint.Style.FILL
-                      p.shader = RadialGradient(w, w, w, intArrayOf(0xFF7DF9FF.toInt(), 0xAA2EC4FF.toInt(), 0x002EC4FF), floatArrayOf(0.15f, 0.55f, 1f), Shader.TileMode.CLAMP)
-                      cv.drawCircle(w, w, w * (0.85f + 0.12f * pulse + 0.15f * lvl), p)
+                      p.shader = RadialGradient(w, w, w, intArrayOf(0xFF7DF9FF.toInt(), 0x992EC4FF.toInt(), 0x002EC4FF), floatArrayOf(0.3f, 0.65f, 1f), Shader.TileMode.CLAMP)
+                      cv.drawCircle(w, w, w * (0.9f + 0.08f * pulse + 0.1f * lvl), p)
                       p.shader = null
+                      // cara
                       p.color = 0xFF04131D.toInt()
-                      cv.drawCircle(w, w, w * 0.42f, p)
+                      cv.drawCircle(w, w, w * 0.68f, p)
                       p.style = Paint.Style.STROKE
-                      p.strokeWidth = d * 2f
-                      p.color = 0xFFFFFFFF.toInt()
-                      cv.drawCircle(w, w, w * 0.42f, p)
+                      p.strokeWidth = d * 2.2f
+                      p.color = 0xFFBFF6FF.toInt()
+                      cv.drawCircle(w, w, w * 0.68f, p)
+                      // ojos (parpadean cada ~4 s)
+                      val ph = (t % 4.0)
+                      val blink = if (ph > 3.85) 0.12f else 1f
+                      val ex = w * 0.27f
+                      val ey = w * 0.84f
                       p.style = Paint.Style.FILL
                       p.color = 0xFF2EE6FF.toInt()
-                      cv.drawCircle(w, w, w * (0.12f + 0.12f * lvl), p)
-                      postInvalidateDelayed(60)
+                      for (sgn in intArrayOf(-1, 1)) {
+                          val cx = w + sgn * ex
+                          rc.set(cx - w * 0.10f, ey - w * 0.15f * blink, cx + w * 0.10f, ey + w * 0.15f * blink)
+                          cv.drawOval(rc, p)
+                      }
+                      if (blink > 0.5f) {
+                          p.color = 0xFFFFFFFF.toInt()
+                          cv.drawCircle(w - ex + w * 0.03f, ey - w * 0.05f, w * 0.035f, p)
+                          cv.drawCircle(w + ex + w * 0.03f, ey - w * 0.05f, w * 0.035f, p)
+                      }
+                      // ceja levantada (toque sarcástico)
+                      p.style = Paint.Style.STROKE
+                      p.strokeCap = Paint.Cap.ROUND
+                      p.strokeWidth = d * 2.4f
+                      p.color = 0xFF2EE6FF.toInt()
+                      cv.drawLine(w + ex - w * 0.12f, ey - w * 0.27f, w + ex + w * 0.12f, ey - w * 0.34f, p)
+                      // boca: sonrisa o abierta al hablar
+                      if (open < 0.12f) {
+                          rc.set(w - w * 0.24f, w + w * 0.02f, w + w * 0.24f, w + w * 0.40f)
+                          cv.drawArc(rc, 25f, 130f, false, p)
+                      } else {
+                          p.style = Paint.Style.FILL
+                          p.color = 0xFF2EE6FF.toInt()
+                          rc.set(w - w * 0.16f, w + w * 0.22f - w * 0.14f * open, w + w * 0.16f, w + w * 0.22f + w * 0.14f * open + w * 0.03f)
+                          cv.drawOval(rc, p)
+                      }
+                      postInvalidateDelayed(50)
                   }
               }
 
@@ -1867,7 +1972,7 @@ jobs:
                   val m = getSystemService(Context.WINDOW_SERVICE) as WindowManager
                   wm = m
                   val d = resources.displayMetrics.density
-                  val size = (64 * d).toInt()
+                  val size = (72 * d).toInt()
                   val lp = WindowManager.LayoutParams(
                       size, size,
                       if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
@@ -2079,7 +2184,9 @@ jobs:
                       "Con gusto. Aquí estoy para lo que necesite.",
                       "Un placer ayudarle, señor.",
                       "Para eso estoy, señor. Cuando quiera, me dice.",
-                      "No hay de qué, para eso estoy."
+                      "No hay de qué, para eso estoy.",
+                      "Faltaba más. Aunque admito que me gusta que alguien lo note.",
+                      "De nada. Prometo no pasarle factura, al menos hoy."
                   ))
                   if (Regex("^(cerberus )?(puedes|podrias|me puedes|necesito) ayuda(rme)?( cerberus)?$").matches(t) ||
                       Regex("^(ayudame|ayuda)( cerberus)?$").matches(t)
@@ -2116,6 +2223,7 @@ jobs:
                   " Personalidad: eres cortés, natural y expresivo, sin sonar robótico. No repitas la misma frase de cortesía " +
                       "en mensajes seguidos y varía tus fórmulas. No saludes en cada respuesta: solo al inicio de una conversación " +
                       "nueva, y en ese caso según la hora local de Santo Domingo (" + CerberusGreeting.salutation() + "). " +
+                      "Tienes un toque de sarcasmo ligero e ingenioso, como un mayordomo de humor seco: alguna broma corta y amistosa de vez en cuando (no en todas las respuestas, y sin pasarte), siempre con cariño y nunca hiriente. Nada de sarcasmo si el señor está molesto o preocupado, si hay un error importante, o si habla de salud, dinero, seguridad o emergencias. " +
                       "Si el señor se despide, despídete acorde a la hora. Si da las gracias, responde con calidez y brevedad."
           }
           CERBEOF
@@ -2161,6 +2269,8 @@ jobs:
               private var speaking = false
               private var listening = false
               private var bargeMode = false
+              private var forceListenUntil = 0L
+              private var holdPolling = false
               private var lastSpoken = ""
               private var stopped = false
               private var awakeUntil = 0L
@@ -2189,6 +2299,7 @@ jobs:
                   }
                   if (intent?.action == "WAKE") {
                       main.post {
+                          forceListenUntil = System.currentTimeMillis() + 20000
                           awakeUntil = System.currentTimeMillis() + 10000
                           if (speaking) interruptSpeech()
                           beep()
@@ -2274,7 +2385,7 @@ jobs:
                   bargeMode = false
                   lastSpoken = Actions.norm(spoken)
                   try { rec?.cancel() } catch (e: Exception) { }
-                  main.postDelayed({ startBarge() }, 700)
+                  if (!(CerberusApps.hold && CerberusApps.musicActive(this))) main.postDelayed({ startBarge() }, 700)
                   Bus.emit("speaking", text)
                   val parts = CerberusVoice.chunks(spoken)
                   for ((i, part) in parts.withIndex()) {
@@ -2317,6 +2428,19 @@ jobs:
 
               private fun startNow() {
                   if (stopped || speaking || listening) return
+                  if (CerberusApps.hold) {
+                      if (!CerberusApps.musicActive(this)) {
+                          CerberusApps.hold = false
+                      } else if (System.currentTimeMillis() > forceListenUntil) {
+                          // el micrófono pausa la música: mientras suena, solo escucha si lo activan (orbe)
+                          if (!holdPolling) {
+                              holdPolling = true
+                              Bus.emit("idle", "Música sonando. Toque el orbe flotante para hablarme.")
+                              main.postDelayed({ holdPolling = false; startNow() }, 4000)
+                          }
+                          return
+                      }
+                  }
                   if (!SpeechRecognizer.isRecognitionAvailable(this)) {
                       Bus.emit("idle", "Reconocimiento de voz no disponible en este teléfono.")
                       return
@@ -6071,10 +6195,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.4.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.6.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12.4
-          path: dist/Cerberus-v12.4.apk
+          name: Cerberus-v12.6
+          path: dist/Cerberus-v12.6.apk
