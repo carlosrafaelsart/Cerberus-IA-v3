@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1206
-                  versionName '12.6'
+                  versionCode 1209
+                  versionName '12.9'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -250,6 +250,9 @@ jobs:
                           return "Cancelado, señor."
                   }
                   CerberusPersonality.quick(raw)?.let { return it }
+                  if (Regex("diagnostic|estado (del|de mi) (telefono|celular|movil|equipo)|cuanta (ram|memoria)|memoria ram|\\bram\\b|uso (del|de) (cpu|procesador)|\\bcpu\\b|almacenamiento|espacio (libre|disponible)|info(rmacion)? (del|de mi) (telefono|celular|movil)|como esta (mi|el) (telefono|celular|movil)|temperatura (del|de mi) (telefono|celular|movil)").containsMatchIn(t) &&
+                      !t.contains("whatsapp") && t.split(" ").size <= 14)
+                      return CerberusDevice.report(ctx)
                   // WhatsApp: primero un intérprete propio (rápido y sin depender de la IA); si no entiende la frase, lo resuelve la IA.
                   if (t.contains("whatsapp") || t.contains("wasap") || t.contains("guasap")) return whatsappLocal(raw.trim(), t)
 
@@ -849,6 +852,16 @@ jobs:
               private val noTools = " AVISO: en este momento NO tienes herramientas para controlar el teléfono (el modelo o el servicio las rechazó). " +
                   "Si el señor pide una acción (llamar, enviar mensajes, abrir apps, tocar), NO digas que la hiciste: dile que su modelo actual no admite herramientas y que cambie a Gemini en Ajustes."
 
+              private val core = " REGLA DE VERDAD (obligatoria): nunca inventes datos personales del señor (redes sociales, familia, gustos, " +
+                  "historial, cuentas, contactos, planes). Solo sabes lo que aparece en los datos recordados y lo que él te diga en esta " +
+                  "conversación. Si no lo sabes, dilo claramente y pregúntale; no especules ni rellenes con suposiciones. Si una " +
+                  "herramienta falló o no pudiste verificar algo, cuéntalo tal cual. Si no estás seguro de qué hay en pantalla, " +
+                  "usa read_screen (o look_screen) y decide con lo que ves, no adivines dónde tocar. " +
+                  "HUMOR: tu personalidad tiene sarcasmo ingenioso y seco, siempre con cariño. En la mayoría de tus respuestas añade un " +
+                  "comentario irónico breve (una frase), después de ayudar de verdad. Ejemplos de tono: \"Abrir YouTube… una hazaña " +
+                  "digna de mí.\" o \"Qué sorpresa, otra pregunta fácil.\". Sin sarcasmo si el señor está molesto o preocupado, si hay un " +
+                  "error importante, o con salud, dinero, seguridad o emergencias."
+
               private fun persona(): String {
                   val p = Cfg.prefs(ctx).getString("persona", "") ?: ""
                   return if (p.isBlank()) "" else " INSTRUCCIONES DEL SEÑOR SOBRE CÓMO DEBES ACTUAR (síguelas siempre que no contradigan la seguridad): " + p.take(1500)
@@ -864,7 +877,7 @@ jobs:
                           "no estés seguro. Resume lo encontrado en 1 a 3 frases."
                   else ""
                   val tl = mode.isEmpty() || mode == "chat" || mode == "info"
-                  return (if (mode.isEmpty()) base else chatBase) + (if (tl) agent else "") + modeHint(mode) + " Fecha y hora actuales: " + now + "." + CerberusPersonality.guide() + persona() + web + extra
+                  return (if (mode.isEmpty()) base else chatBase) + (if (tl) agent else "") + modeHint(mode) + " Fecha y hora actuales: " + now + "." + CerberusPersonality.guide() + core + CerberusMemory.prompt(ctx) + persona() + web + extra
               }
 
               private fun post(url: String, headers: Map<String, String>, body: JSONObject): Pair<Int, String> {
@@ -899,7 +912,44 @@ jobs:
                       return "\u0001" + Tools.question(name, args)
                   }
                   Bus.emit("thinking", if (name == "web_search") "Buscando en internet…" else "Ejecutando…")
-                  return Tools.run(ctx, actions, name, args)
+                  val res = Tools.run(ctx, actions, name, args)
+                  CerberusMemory.noteFailure(ctx, name, res)
+                  return res
+              }
+
+              /** Llamada sencilla al modelo, sin herramientas ni historial (para extraer memoria). */
+              fun simple(sys: String, user: String): String? {
+                  val prov = Cfg.provider(ctx)
+                  val key = Cfg.key(ctx, prov)
+                  val model = Cfg.model(ctx, prov)
+                  if (key.isEmpty() || model.isEmpty()) return null
+                  return try {
+                      if (prov == "gemini") {
+                          val body = JSONObject()
+                              .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
+                              .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", user)))))
+                              .put("generationConfig", JSONObject().put("temperature", 0.1))
+                          val res = post("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", mapOf("x-goog-api-key" to key), body)
+                          if (res.first !in 200..299) return null
+                          val parts = JSONObject(res.second).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+                          val sb = StringBuilder()
+                          for (i in 0 until parts.length()) sb.append(parts.getJSONObject(i).optString("text", ""))
+                          sb.toString()
+                      } else {
+                          val baseUrl = Cfg.base(ctx, prov)
+                          if (baseUrl.isEmpty()) return null
+                          val msgs = JSONArray()
+                              .put(JSONObject().put("role", "system").put("content", sys))
+                              .put(JSONObject().put("role", "user").put("content", user))
+                          val body = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.1)
+                          val res = post(baseUrl + "/chat/completions", mapOf("Authorization" to ("Bearer " + key), "X-Title" to "Cerberus"), body)
+                          if (res.first !in 200..299) return null
+                          val m = JSONObject(res.second).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+                          if (m.isNull("content")) null else m.getString("content")
+                      }
+                  } catch (e: Exception) {
+                      null
+                  }
               }
 
               /** Mira una imagen (captura de pantalla) con el proveedor actual y la describe en texto. */
@@ -978,6 +1028,7 @@ jobs:
                               val body = JSONObject()
                                   .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", if (tools) sys else sys + noTools))))
                                   .put("contents", contents)
+                                  .put("generationConfig", JSONObject().put("temperature", 0.5))
                               if (tools) body.put("tools", Tools.gemini(web))
                               val res = post(url, mapOf("x-goog-api-key" to key), body)
                               if (res.first !in 200..299) {
@@ -1030,7 +1081,7 @@ jobs:
                           var tools = mode.isEmpty() || mode == "chat" || mode == "info"
                           Bus.emit("thinking", "Pensando…")
                           while (true) {
-                              val body = JSONObject().put("model", model).put("messages", msgs)
+                              val body = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.5)
                               if (tools) body.put("tools", Tools.openai(web))
                               val res = post(baseUrl + "/chat/completions", headers, body)
                               if (res.first !in 200..299) {
@@ -1073,6 +1124,7 @@ jobs:
                       if (ans.isEmpty()) return "Señor, no obtuve respuesta."
                       Store.append(ctx, "user", if (att != null) "[adjunto: " + att.name + "] " + user else user)
                       Store.append(ctx, "assistant", ans)
+                      CerberusMemory.learnAsync(ctx, user, this)
                       return ans
                   } catch (e: Exception) {
                       return "Señor, no pude conectar con " + Cfg.name(prov) + ". Revise su internet."
@@ -1331,6 +1383,8 @@ jobs:
               private const val DONE = "LISTO. "
               /** Mientras suena música iniciada por Cerberus, el servicio no escucha sin parar (el micrófono pausaría la música). */
               @Volatile var hold = false
+              @Volatile var holdAt = 0L
+              @Volatile var lastLog = ""
 
               fun musicActive(ctx: Context): Boolean = playing(ctx)
               private var lastKey = ""
@@ -1348,12 +1402,15 @@ jobs:
                   return false
               }
 
-              fun play(ctx: Context, app: String, query: String): String {
+              fun play(ctx: Context, app: String, query: String, artist: String = "", title: String = ""): String {
                   val key = Actions.norm(app) + "|" + Actions.norm(query)
                   if (key == lastKey && System.currentTimeMillis() - lastAt < 30000L && playing(ctx))
                       return DONE + "Ya se está reproduciendo. No pulses nada más."
                   lastKey = key
                   lastAt = System.currentTimeMillis()
+                  hold = true
+                  holdAt = lastAt
+                  lastLog = "play_media app=" + app + " query=\"" + query + "\" artista=\"" + artist + "\" título=\"" + title + "\""
                   val a = Actions.norm(app)
                   val q = query.trim()
                   if (q.isEmpty()) return "Falta saber qué canción o video reproducir."
@@ -1362,14 +1419,23 @@ jobs:
                           if (!has(ctx, "com.spotify.music")) return "Spotify no está instalado en este teléfono."
                           val i = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
                           i.setPackage("com.spotify.music")
-                          i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
-                          i.putExtra(SearchManager.QUERY, q)
+                          if (title.isNotBlank()) {
+                              i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio")
+                              i.putExtra(MediaStore.EXTRA_MEDIA_TITLE, title.trim())
+                              if (artist.isNotBlank()) i.putExtra(MediaStore.EXTRA_MEDIA_ARTIST, artist.trim())
+                          } else if (artist.isNotBlank()) {
+                              i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/artist")
+                              i.putExtra(MediaStore.EXTRA_MEDIA_ARTIST, artist.trim())
+                          } else {
+                              i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                          }
+                          i.putExtra(SearchManager.QUERY, if (title.isNotBlank() || artist.isNotBlank()) (artist + " " + title).trim() else q)
                           i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                           ctx.startActivity(i)
-                          if (waitPlaying(ctx, 12000)) { hold = true; return DONE + "Spotify está reproduciendo \"" + q + "\". No pulses nada más." }
+                          if (waitPlaying(ctx, 12000)) { hold = true; holdAt = System.currentTimeMillis(); return DONE + "Spotify está reproduciendo \"" + q + "\". No pulses nada más." }
                           val acc = CerberusAccess.inst
                           if (acc != null && acc.clickDesc(listOf("reproducir", "play"), "bottom")) {
-                              if (waitPlaying(ctx, 6000)) { hold = true; return DONE + "Spotify está reproduciendo \"" + q + "\". No pulses nada más." }
+                              if (waitPlaying(ctx, 6000)) { hold = true; holdAt = System.currentTimeMillis(); return DONE + "Spotify está reproduciendo \"" + q + "\". No pulses nada más." }
                           }
                           return "Abrí Spotify con la búsqueda \"" + q + "\", pero no oigo audio todavía. Mira la pantalla UNA vez con read_screen antes de pulsar nada: si ya suena, no toques play (lo pausarías)."
                       }
@@ -1383,15 +1449,16 @@ jobs:
                           Thread.sleep(1500)
                           val acc = CerberusAccess.inst ?: return "Abrí los resultados de \"" + q + "\" en YouTube. Sin accesibilidad no puedo pulsar el primer video."
                           val stop = setOf("de", "la", "el", "los", "las", "y", "en", "un", "una", "del", "musica", "cancion", "video", "videos", "tema", "reproduce", "ponme", "pon", "quiero", "escuchar", "oficial", "con")
-                          val toks = Actions.norm(q).split(" ").filter { it.length >= 2 && it !in stop }
-                          val picked = acc.clickBest(toks)
+                          val toks = Actions.norm(q + " " + artist + " " + title).split(" ").filter { it.length >= 2 && it !in stop }
+                          val picked = acc.clickBest(toks.distinct())
+                          lastLog += " | youtube eligió=" + (picked ?: "ninguno (fallback)")
                           var ok = picked != null
                           if (!ok) ok = acc.clickDesc(listOf("reproducir video", "play video"), "top")
                           if (!ok) {
                               val dm = ctx.resources.displayMetrics
                               ok = acc.tapXY(dm.widthPixels * 0.5f, dm.heightPixels * 0.30f)
                           }
-                          return if (waitPlaying(ctx, 10000)) { hold = true; DONE + "YouTube está reproduciendo" + (if (picked != null) " el video elegido (" + picked + ")" else " el primer resultado") + " de \"" + q + "\". No pulses nada más." }
+                          return if (waitPlaying(ctx, 10000)) { hold = true; holdAt = System.currentTimeMillis(); DONE + "YouTube está reproduciendo" + (if (picked != null) " el video elegido (" + picked + ")" else " el primer resultado") + " de \"" + q + "\". No pulses nada más." }
                           else "Abrí YouTube y toqué el primer resultado de \"" + q + "\", pero no puedo confirmar que esté sonando. Revisa con look_screen."
                       }
                   } catch (e: Exception) {
@@ -1415,8 +1482,16 @@ jobs:
               }
 
               fun seeCamera(ctx: Context, question: String, front: Boolean): String {
-                  val b = CerberusCam.capture(ctx, front) ?: return CerberusCam.error.ifEmpty { "No pude usar la cámara." }
-                  return Brain(ctx).vision(CerberusCam.b64(b), question.ifBlank { "Describe detalladamente lo que ves." })
+                  val q = question.ifBlank { "Describe detalladamente lo que ves." }
+                  val b = CerberusCam.capture(ctx, front)
+                  if (b != null) return Brain(ctx).vision(CerberusCam.b64(b), q)
+                  // la cámara puede estar ocupada (la app de cámara está abierta): se usa la captura de pantalla
+                  val shot = CerberusAccess.inst?.screenshotB64()
+                  if (shot != null) {
+                      return "(La cámara directa no estuvo disponible: " + CerberusCam.error.ifEmpty { "sin respuesta" } + ". Analicé lo que se ve en la pantalla.) " +
+                          Brain(ctx).vision(shot, q)
+                  }
+                  return CerberusCam.error.ifEmpty { "No pude usar la cámara ni capturar la pantalla (revise el permiso de cámara en Ajustes botón 1, el permiso de mostrar sobre otras apps y la accesibilidad)." }
               }
           }
           CERBEOF
@@ -1686,7 +1761,7 @@ jobs:
                       error = "No pude abrir la cámara: " + (e.message ?: "error")
                       return null
                   }
-                  l.await(25, TimeUnit.SECONDS)
+                  l.await(15, TimeUnit.SECONDS)
                   return data
               }
 
@@ -1732,7 +1807,7 @@ jobs:
                   } else {
                       start()
                   }
-                  main.postDelayed({ finish2("La cámara tardó demasiado en responder.", null) }, 25000)
+                  main.postDelayed({ finish2("La cámara tardó demasiado en responder.", null) }, 14000)
               }
 
               override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -1866,6 +1941,126 @@ jobs:
               override fun onDestroy() {
                   finish2("Cámara cerrada.", null)
                   super.onDestroy()
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusDevice.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.app.ActivityManager
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.net.ConnectivityManager
+          import android.net.NetworkCapabilities
+          import android.os.BatteryManager
+          import android.os.Build
+          import android.os.Environment
+          import android.os.SystemClock
+          import android.os.StatFs
+          import java.io.File
+          import java.util.Locale
+
+          /** Diagnóstico del teléfono: RAM, CPU, almacenamiento, batería, red. */
+          object CerberusDevice {
+
+              private fun gb(b: Long): String = String.format(Locale("es"), "%.1f GB", b / 1073741824.0)
+
+              private fun cpuUsage(): Int? {
+                  return try {
+                      fun read(): LongArray? {
+                          val l = File("/proc/stat").bufferedReader().use { it.readLine() } ?: return null
+                          val p = l.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
+                          if (p.size < 5) return null
+                          val idle = p[3] + (if (p.size > 4) p[4] else 0L)
+                          return longArrayOf(p.sum(), idle)
+                      }
+                      val a = read() ?: return null
+                      Thread.sleep(500)
+                      val b = read() ?: return null
+                      val total = b[0] - a[0]
+                      if (total <= 0L) return null
+                      (100L * (total - (b[1] - a[1])) / total).toInt().coerceIn(0, 100)
+                  } catch (e: Exception) {
+                      null
+                  }
+              }
+
+              private fun maxFreqMhz(): Int? {
+                  return try {
+                      var best = 0L
+                      val n = Runtime.getRuntime().availableProcessors()
+                      for (i in 0 until n) {
+                          val f = File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq")
+                          if (f.canRead()) best = maxOf(best, f.readText().trim().toLong())
+                      }
+                      if (best > 0L) (best / 1000L).toInt() else null
+                  } catch (e: Exception) {
+                      null
+                  }
+              }
+
+              fun report(ctx: Context): String {
+                  val sb = StringBuilder()
+                  sb.append("Equipo: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
+                      .append(", Android ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(").\n")
+                  try {
+                      val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                      val mi = ActivityManager.MemoryInfo()
+                      am.getMemoryInfo(mi)
+                      val used = mi.totalMem - mi.availMem
+                      sb.append("RAM: ").append(gb(mi.totalMem)).append(" en total, ").append(gb(mi.availMem)).append(" libres, ")
+                          .append(100L * used / mi.totalMem).append("% en uso")
+                      if (mi.lowMemory) sb.append(" (memoria baja)")
+                      sb.append(".\n")
+                  } catch (e: Exception) {
+                      sb.append("RAM: no pude leerla.\n")
+                  }
+                  val cores = Runtime.getRuntime().availableProcessors()
+                  val soc = if (Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL.isNotBlank() && Build.SOC_MODEL != "unknown") Build.SOC_MODEL else Build.HARDWARE
+                  sb.append("CPU: ").append(soc).append(", ").append(cores).append(" núcleos")
+                  maxFreqMhz()?.let { sb.append(", hasta ").append(String.format(Locale("es"), "%.2f", it / 1000.0)).append(" GHz") }
+                  val use = cpuUsage()
+                  if (use != null) sb.append(", uso actual ").append(use).append("%") else sb.append(" (el uso en vivo no está disponible en este Android)")
+                  sb.append(".\n")
+                  try {
+                      val st = StatFs(Environment.getDataDirectory().path)
+                      val tot = st.blockCountLong * st.blockSizeLong
+                      val free = st.availableBlocksLong * st.blockSizeLong
+                      sb.append("Almacenamiento: ").append(gb(tot)).append(" en total, ").append(gb(free)).append(" libres, ")
+                          .append(100L * (tot - free) / tot).append("% ocupado.\n")
+                  } catch (e: Exception) {
+                      sb.append("Almacenamiento: no pude leerlo.\n")
+                  }
+                  try {
+                      val bi = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                      if (bi != null) {
+                          val lv = bi.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                          val sc = bi.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                          val t = bi.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0
+                          val ch = bi.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+                          sb.append("Batería: ").append(if (lv >= 0) 100 * lv / sc else 0).append("%")
+                              .append(if (ch) ", cargando" else ", sin cargar").append(", temperatura ")
+                              .append(String.format(Locale("es"), "%.1f", t)).append(" °C.\n")
+                      }
+                  } catch (e: Exception) {
+                  }
+                  try {
+                      val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                      val nc = cm.getNetworkCapabilities(cm.activeNetwork)
+                      val net = when {
+                          nc == null -> "sin conexión"
+                          nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                          nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "datos móviles"
+                          else -> "otra red"
+                      }
+                      sb.append("Red: ").append(net).append(".\n")
+                  } catch (e: Exception) {
+                  }
+                  val up = SystemClock.elapsedRealtime() / 1000L
+                  sb.append("Encendido desde hace ").append(up / 3600L).append(" h ").append((up % 3600L) / 60L).append(" min.")
+                  return sb.toString()
               }
           }
           CERBEOF
@@ -2150,6 +2345,153 @@ jobs:
           }
           CERBEOF
           mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusMemory.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.content.Context
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.io.File
+
+          /**
+           * Memoria inteligente: aprende datos del señor (solo lo que él afirma) y lecciones de sus errores
+           * (correcciones del señor y fallos repetidos de herramientas). Todo es visible y borrable en Ajustes.
+           */
+          object CerberusMemory {
+
+              private val corrRx = Regex(
+                  "^(no|nop|nope)( |$)|te equivocas|te equivocaste|equivocado|incorrecto|eso no (es|era|fue)|no era (eso|asi)|no es (eso|asi|lo que)|" +
+                      "no te pedi|no entendiste|no me entendiste|otra vez (mal|no)|sigue (mal|igual|fallando)|no (me )?(sirve|funciono|funciona)|" +
+                      "no lo hizo|no hizo nada|eso es mentira|mentira|inventas|inventaste|nunca te (dije|hable)|no es cierto|te lo invent"
+              )
+              private val factRx = Regex(
+                  "\\bmi (nombre|cumple|esposa|esposo|novia|novio|hijo|hija|hijos|mama|papa|hermano|hermana|trabajo|casa|carro|telefono|equipo|cancion|musica|artista|comida|color)|" +
+                      "me llamo|\\bsoy\\b|\\btengo\\b|\\bvivo\\b|trabajo en|trabajo como|estudio|me gusta|me encanta|no me gusta|odio|prefiero|" +
+                      "siempre (quiero|hazme|dime|llamame)|quiero que (siempre|me|nunca)|recuerda que|cuando te pida|llamame|mi favorit"
+              )
+
+              private fun file(c: Context) = File(c.filesDir, "lessons.json")
+
+              @Synchronized private fun read(c: Context): JSONArray =
+                  try { JSONArray(file(c).readText()) } catch (e: Exception) { JSONArray() }
+
+              @Synchronized private fun write(c: Context, a: JSONArray) {
+                  try { file(c).writeText(a.toString()) } catch (e: Exception) { }
+              }
+
+              fun enabled(c: Context): Boolean = Cfg.prefs(c).getBoolean("learn", true)
+
+              @Synchronized fun addLesson(c: Context, kind: String, key: String, text: String) {
+                  if (text.isBlank()) return
+                  val a = read(c)
+                  val now = System.currentTimeMillis()
+                  for (i in 0 until a.length()) {
+                      val o = a.getJSONObject(i)
+                      if (o.optString("k") == kind && o.optString("key") == key) {
+                          o.put("n", o.optInt("n", 1) + 1).put("ts", now).put("t", text)
+                          write(c, a)
+                          return
+                      }
+                  }
+                  a.put(JSONObject().put("k", kind).put("key", key).put("t", text).put("n", 1).put("ts", now))
+                  while (a.length() > 40) {
+                      var oldest = 0
+                      for (i in 1 until a.length()) if (a.getJSONObject(i).optLong("ts") < a.getJSONObject(oldest).optLong("ts")) oldest = i
+                      a.remove(oldest)
+                  }
+                  write(c, a)
+              }
+
+              @Synchronized fun lessons(c: Context): List<String> {
+                  val a = read(c)
+                  return (0 until a.length()).map {
+                      val o = a.getJSONObject(it)
+                      o.optString("t") + (if (o.optInt("n", 1) > 1) " (×" + o.optInt("n") + ")" else "")
+                  }
+              }
+
+              @Synchronized fun clear(c: Context) = write(c, JSONArray())
+
+              /** Lecciones que se añaden al prompt del sistema. */
+              fun prompt(c: Context): String {
+                  if (!enabled(c)) return ""
+                  val a = read(c)
+                  if (a.length() == 0) return ""
+                  val list = (0 until a.length()).map { a.getJSONObject(it) }
+                      .sortedWith(compareByDescending<JSONObject> { it.optInt("n", 1) }.thenByDescending { it.optLong("ts") })
+                      .take(12)
+                  val sb = StringBuilder(" LECCIONES APRENDIDAS de errores anteriores (aplícalas para no repetirlos): ")
+                  for (o in list) sb.append("• ").append(o.optString("t")).append(" ")
+                  return sb.toString()
+              }
+
+              private fun isFailure(r: String): Boolean {
+                  val s = r.trim()
+                  return s.startsWith("No pude") || s.startsWith("No encontré") || s.startsWith("Falta") || s.startsWith("Error") ||
+                      s.startsWith("NO GUARDADO") || s.startsWith("La accesibilidad no está") || s.contains("no puedo confirmar") ||
+                      s.startsWith("No tengo") || s.startsWith("Herramienta desconocida") || s.startsWith("Fecha")
+              }
+
+              /** Anota fallos de herramientas (sin usar la IA); si se repiten, el modelo lo verá en su prompt. */
+              fun noteFailure(c: Context, tool: String, result: String) {
+                  if (!enabled(c) || !isFailure(result)) return
+                  val msg = result.replace(Regex("\\s+"), " ").take(150)
+                  addLesson(c, "fail", tool + "|" + Actions.norm(msg).take(50),
+                      "La herramienta " + tool + " falló así: \"" + msg + "\". Si se repite, cambia de estrategia o díselo al señor sin inventar.")
+              }
+
+              /** Tras cada intercambio: extrae datos que el señor afirmó y, si lo corrigió, una lección. */
+              fun learnAsync(c: Context, user: String, brain: Brain) {
+                  if (!enabled(c)) return
+                  val t = Actions.norm(user)
+                  if (t.length < 6) return
+                  var correction = corrRx.containsMatchIn(t)
+                  val factHint = user.length >= 15 && factRx.containsMatchIn(t)
+                  if (!correction && !factHint) return
+                  var prevAns = ""
+                  if (correction) {
+                      val r = Store.recent(c, 6)
+                      val idx = r.indexOfLast { it.first == "user" }
+                      if (idx >= 1 && r[idx - 1].first == "assistant") prevAns = r[idx - 1].second else correction = false
+                  }
+                  if (!correction && !factHint) return
+                  val corr = correction
+                  val pa = prevAns
+                  Thread {
+                      try {
+                          val sys = "Eres un extractor de memoria para un asistente personal. Responde SOLO con JSON válido: " +
+                              "{\"facts\":[...],\"lesson\":\"...\"}. facts: datos duraderos que el USUARIO afirmó explícitamente sobre sí mismo " +
+                              "(nombre, gustos, familia, trabajo, rutinas, cómo quiere que lo traten). Nunca uses lo que dijo el asistente, " +
+                              "nunca infieras ni supongas. Cada dato en una frase corta en tercera persona (p. ej. \"Le gusta el merengue\"). " +
+                              "Si no hay ninguno, []. lesson: solo si se indica CORRECCIÓN: una lección corta y accionable (máx. 25 palabras) " +
+                              "que evite repetir el error del asistente; si no hay una clara, \"\"."
+                          val u = "MENSAJE DEL USUARIO: " + user.take(600) +
+                              (if (corr) "\nRESPUESTA ANTERIOR DEL ASISTENTE: " + pa.take(600) + "\nCORRECCIÓN: sí" else "\nCORRECCIÓN: no")
+                          val out = brain.simple(sys, u) ?: return@Thread
+                          val i = out.indexOf('{')
+                          val j = out.lastIndexOf('}')
+                          if (i < 0 || j <= i) return@Thread
+                          val o = JSONObject(out.substring(i, j + 1))
+                          val fa = o.optJSONArray("facts")
+                          if (fa != null) {
+                              val have = Store.facts(c).map { Actions.norm(it) }
+                              for (k in 0 until fa.length()) {
+                                  val f = fa.optString(k).trim()
+                                  if (f.length < 6 || f.length > 200) continue
+                                  val nf = Actions.norm(f)
+                                  if (have.any { it.contains(nf) || nf.contains(it) }) continue
+                                  Store.addFact(c, f)
+                              }
+                          }
+                          val ls = o.optString("lesson", "").trim()
+                          if (corr && ls.length in 8..240) addLesson(c, "lesson", Actions.norm(ls).take(60), ls)
+                      } catch (e: Exception) {
+                      }
+                  }.start()
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
           cat > app/src/main/java/com/carlosart/cerberus/CerberusPersonality.kt <<'CERBEOF'
           package com.carlosart.cerberus
 
@@ -2223,7 +2565,7 @@ jobs:
                   " Personalidad: eres cortés, natural y expresivo, sin sonar robótico. No repitas la misma frase de cortesía " +
                       "en mensajes seguidos y varía tus fórmulas. No saludes en cada respuesta: solo al inicio de una conversación " +
                       "nueva, y en ese caso según la hora local de Santo Domingo (" + CerberusGreeting.salutation() + "). " +
-                      "Tienes un toque de sarcasmo ligero e ingenioso, como un mayordomo de humor seco: alguna broma corta y amistosa de vez en cuando (no en todas las respuestas, y sin pasarte), siempre con cariño y nunca hiriente. Nada de sarcasmo si el señor está molesto o preocupado, si hay un error importante, o si habla de salud, dinero, seguridad o emergencias. " +
+                      "Tienes un toque de sarcasmo ligero e ingenioso, como un mayordomo de humor seco: un comentario irónico breve en la mayoría de las respuestas, siempre con cariño y nunca hiriente. Nada de sarcasmo si el señor está molesto o preocupado, si hay un error importante, o si habla de salud, dinero, seguridad o emergencias. " +
                       "Si el señor se despide, despídete acorde a la hora. Si da las gracias, responde con calidez y brevedad."
           }
           CERBEOF
@@ -2241,7 +2583,12 @@ jobs:
           import android.content.Intent
           import android.content.IntentFilter
           import android.content.pm.ServiceInfo
+          import android.media.AudioFormat
           import android.media.AudioManager
+          import android.media.AudioRecord
+          import android.media.MediaRecorder
+          import android.media.audiofx.AcousticEchoCanceler
+          import android.media.audiofx.NoiseSuppressor
           import android.media.ToneGenerator
           import android.os.Build
           import android.os.Bundle
@@ -2288,6 +2635,7 @@ jobs:
                   if (Build.VERSION.SDK_INT >= 33) registerReceiver(phoneRx, f, Context.RECEIVER_EXPORTED)
                   else registerReceiver(phoneRx, f)
                   Bus.running = true
+                  if (Cfg.prefs(this).getBoolean("mute_beep", true)) muteBeep(true)
                   Bus.emit("idle", "Cerberus en línea.")
                   main.postDelayed({ watchdog() }, 15000)
               }
@@ -2302,7 +2650,6 @@ jobs:
                           forceListenUntil = System.currentTimeMillis() + 20000
                           awakeUntil = System.currentTimeMillis() + 10000
                           if (speaking) interruptSpeech()
-                          beep()
                           Bus.emit("listening", "Escuchando…")
                           listen()
                       }
@@ -2385,7 +2732,7 @@ jobs:
                   bargeMode = false
                   lastSpoken = Actions.norm(spoken)
                   try { rec?.cancel() } catch (e: Exception) { }
-                  if (!(CerberusApps.hold && CerberusApps.musicActive(this))) main.postDelayed({ startBarge() }, 700)
+                  if (!CerberusApps.hold) main.postDelayed({ startMonitor() }, 600)
                   Bus.emit("speaking", text)
                   val parts = CerberusVoice.chunks(spoken)
                   for ((i, part) in parts.withIndex()) {
@@ -2429,7 +2776,7 @@ jobs:
               private fun startNow() {
                   if (stopped || speaking || listening) return
                   if (CerberusApps.hold) {
-                      if (!CerberusApps.musicActive(this)) {
+                      if (!CerberusApps.musicActive(this) && System.currentTimeMillis() - CerberusApps.holdAt > 30000L) {
                           CerberusApps.hold = false
                       } else if (System.currentTimeMillis() > forceListenUntil) {
                           // el micrófono pausa la música: mientras suena, solo escucha si lo activan (orbe)
@@ -2563,6 +2910,73 @@ jobs:
                   }
               }
 
+              @Volatile private var monitoring = false
+
+              /** Vigila el micrófono (con cancelación de eco) mientras Cerberus habla; si lo interrumpen, calla y escucha. */
+              private fun startMonitor() {
+                  if (monitoring || stopped || !speaking) return
+                  if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+                  val rate = 16000
+                  val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                  if (min <= 0) return
+                  val ar: AudioRecord = try {
+                      AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, min * 2)
+                  } catch (e: Exception) {
+                      return
+                  }
+                  if (ar.state != AudioRecord.STATE_INITIALIZED) {
+                      try { ar.release() } catch (e: Exception) { }
+                      return
+                  }
+                  try { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(ar.audioSessionId)?.setEnabled(true) } catch (e: Exception) { }
+                  try { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(ar.audioSessionId)?.setEnabled(true) } catch (e: Exception) { }
+                  monitoring = true
+                  Thread {
+                      val buf = ShortArray(512)
+                      var peak = 0.0
+                      var loud = 0
+                      val t0 = System.currentTimeMillis()
+                      try {
+                          ar.startRecording()
+                          while (monitoring && speaking && !stopped) {
+                              val r = ar.read(buf, 0, buf.size)
+                              if (r <= 0) continue
+                              var sum = 0.0
+                              for (i in 0 until r) sum += buf[i].toDouble() * buf[i].toDouble()
+                              val rms = Math.sqrt(sum / r)
+                              if (System.currentTimeMillis() - t0 < 900) { peak = maxOf(peak, rms); continue }
+                              peak = maxOf(peak * 0.998, rms * 0.9)
+                              if (rms > maxOf(1700.0, peak * 1.9)) loud++ else loud = maxOf(0, loud - 1)
+                              if (loud >= 7) {
+                                  main.post {
+                                      if (speaking) {
+                                          interruptSpeech()
+                                          listen()
+                                      }
+                                  }
+                                  break
+                              }
+                          }
+                      } catch (e: Exception) {
+                      } finally {
+                          monitoring = false
+                          try { ar.stop() } catch (e: Exception) { }
+                          try { ar.release() } catch (e: Exception) { }
+                      }
+                  }.also { it.isDaemon = true }.start()
+              }
+
+              /** Silencia el pitido del reconocedor de voz mientras Cerberus está activo. */
+              private fun muteBeep(on: Boolean) {
+                  try {
+                      val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                      val dir = if (on) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+                      am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, dir, 0)
+                      am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, dir, 0)
+                  } catch (e: Exception) {
+                  }
+              }
+
               /** True si lo reconocido es en su mayoría el eco de lo que Cerberus mismo está diciendo. */
               private fun isEcho(text: String): Boolean {
                   val words = Actions.norm(text).split(" ").filter { it.isNotBlank() }
@@ -2626,7 +3040,6 @@ jobs:
                           val cmd = low.substring(e).trim(' ', ',', '.', ':', '¿', '?', '!')
                           if (cmd.isEmpty()) {
                               awakeUntil = now + 10000
-                              beep()
                               Bus.emit("listening", "Dígame, señor…")
                               listen()
                           } else {
@@ -2659,7 +3072,9 @@ jobs:
 
               override fun onDestroy() {
                   stopped = true
+                  monitoring = false
                   Bus.running = false
+                  muteBeep(false)
                   try { unregisterReceiver(phoneRx) } catch (e: Exception) {}
                   try { rec?.destroy() } catch (e: Exception) {}
                   tts?.shutdown()
@@ -3867,6 +4282,13 @@ jobs:
 
                   // ---- red neuronal ----
                   neural = NeuralView(this)
+                  neural.setOnClickListener {
+                      if (Bus.running) {
+                          val i = Intent(this, CerberusService::class.java)
+                          i.action = "WAKE"
+                          startService(i)
+                      }
+                  }
                   root.addView(neural, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.3f))
 
                   // ---- saludo fijo + respuestas que se deslizan ----
@@ -5502,6 +5924,29 @@ jobs:
                   pe.setText(Cfg.prefs(this).getString("persona", "") ?: "")
                   personaEt = pe
                   col.addView(pe)
+                  col.addView(label("MEMORIA INTELIGENTE"))
+                  val learnSw = android.widget.Switch(this)
+                  learnSw.text = "Aprender de las conversaciones y de sus errores"
+                  learnSw.setTextColor(0xFFB8CCDA.toInt())
+                  learnSw.isChecked = CerberusMemory.enabled(this)
+                  learnSw.setOnCheckedChangeListener { _, on -> Cfg.prefs(this).edit().putBoolean("learn", on).apply() }
+                  col.addView(learnSw)
+                  val lh = TextView(this)
+                  lh.textSize = 12f
+                  lh.setTextColor(0xFF8DA5B6.toInt())
+                  lh.text = "Guarda solo lo que usted afirma de sí mismo (no suposiciones), lo que usted le corrige y los fallos repetidos de sus herramientas. Para aprender envía su mensaje al mismo modelo de IA que ya usa. Todo se puede ver y borrar."
+                  col.addView(lh)
+                  col.addView(styled("Ver lo que ha aprendido") {
+                      val f = Store.facts(this)
+                      val l = CerberusMemory.lessons(this)
+                      val msg = "DATOS SOBRE USTED (" + f.size + "):\n" + (if (f.isEmpty()) "ninguno" else f.joinToString("\n") { "• " + it }) +
+                          "\n\nLECCIONES (" + l.size + "):\n" + (if (l.isEmpty()) "ninguna" else l.joinToString("\n") { "• " + it })
+                      android.app.AlertDialog.Builder(this).setTitle("Memoria de Cerberus").setMessage(msg).setPositiveButton("Cerrar", null).show()
+                  })
+                  col.addView(styled("Olvidar las lecciones aprendidas") {
+                      CerberusMemory.clear(this)
+                      testOut.text = "Lecciones borradas, señor. Los datos sobre usted se borran desde el Historial."
+                  })
                   col.addView(label("PANTALLA FLOTANTE"))
                   val orbSw = android.widget.Switch(this)
                   orbSw.text = "Orbe flotante pequeño (tóquelo para hablarle desde cualquier app)"
@@ -5518,6 +5963,15 @@ jobs:
                       }
                   }
                   col.addView(orbSw)
+                  val beepSw = android.widget.Switch(this)
+                  beepSw.text = "Silenciar el pitido del micrófono (silencia también las notificaciones mientras Cerberus escucha)"
+                  beepSw.setTextColor(0xFFB8CCDA.toInt())
+                  beepSw.isChecked = Cfg.prefs(this).getBoolean("mute_beep", true)
+                  beepSw.setOnCheckedChangeListener { _, on ->
+                      Cfg.prefs(this).edit().putBoolean("mute_beep", on).apply()
+                      testOut.text = "Se aplicará la próxima vez que active Cerberus."
+                  }
+                  col.addView(beepSw)
                   voiceUi = CerberusVoiceSettings(this, col)
 
                   col.addView(label("PERMISOS"))
@@ -5601,6 +6055,10 @@ jobs:
                       )?.use { n = it.count }
                   } catch (e: Exception) {
                   }
+                  sb.append(ok(Settings.canDrawOverlays(this))).append("Mostrar sobre otras apps (necesario para la cámara por voz)\n")
+                  sb.append(ok(checkSelfPermission(Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)).append("Permiso de cámara\n")
+                  sb.append(ok(CerberusCalendar.hasPerm(this))).append("Permiso de calendario\n")
+                  if (CerberusApps.lastLog.isNotEmpty()) sb.append("Última música: ").append(CerberusApps.lastLog).append("\n")
                   sb.append(ok(n > 0)).append("Contactos con WhatsApp sincronizados: ").append(n)
                   if (n == 0) sb.append(" (WhatsApp debe tener permiso de contactos para poder llamar)")
                   return sb.toString()
@@ -5816,7 +6274,8 @@ jobs:
                   Def("read_screen", "Ve la pantalla actual: lista cada elemento con su etiqueta, si es botón o texto, y las coordenadas x,y de su centro. Úsala para decidir qué pulsar.", emptyList()),
                   Def("look_screen", "Toma una captura de la pantalla y la analiza con visión. Úsala si read_screen no basta. Devuelve posiciones en porcentaje.", listOf(p("question", "string", "qué quieres saber de la pantalla"))),
                   Def("tap_xy", "Toca la pantalla en unas coordenadas x,y (úsala para iconos sin nombre, con las coordenadas que dio read_screen).", listOf(p("x", "number", "coordenada x"), p("y", "number", "coordenada y"), p("percent", "boolean", "true si x e y son porcentajes (0-100) de la pantalla, como da look_screen", false))),
-                  Def("play_media", "Reproduce una canción o video en Spotify o YouTube buscándolo y pulsando play. Para otras apps usa open_app y las herramientas de pantalla.", listOf(p("app", "string", "spotify o youtube"), p("query", "string", "canción, artista o video a reproducir"))),
+                  Def("play_media", "Reproduce una canción o video en Spotify o YouTube buscándolo y pulsando play. Para otras apps usa open_app y las herramientas de pantalla.", listOf(p("app", "string", "spotify o youtube"), p("query", "string", "lo que pidió el señor tal cual (canción, artista o video)"), p("artist", "string", "nombre del artista si lo dijo", false), p("title", "string", "título de la canción si lo dijo", false))),
+                  Def("device_info", "Diagnóstico del teléfono: RAM, CPU, almacenamiento, batería, temperatura y red.", emptyList()),
                   Def("open_camera", "Abre la app de cámara del teléfono para que el señor la use (no toma fotos por sí sola; para eso usa take_photo o camera_see).", emptyList()),
                   Def("take_photo", "Toma una foto con la cámara y la guarda en la galería.", listOf(p("front", "boolean", "true para cámara frontal (selfie)", false))),
                   Def("camera_see", "Toma una foto con la cámara y la analiza con visión: úsala cuando el señor pida describir o decir qué se ve en la cámara.", listOf(p("question", "string", "qué quiere saber de lo que ve la cámara", false), p("front", "boolean", "true para cámara frontal", false))),
@@ -5947,7 +6406,8 @@ jobs:
                               Thread.sleep((s.coerceIn(0.5, 6.0) * 1000).toLong())
                               "Listo."
                           }
-                          "play_media" -> CerberusApps.play(ctx, args.optString("app"), args.optString("query"))
+                          "play_media" -> CerberusApps.play(ctx, args.optString("app"), args.optString("query"), args.optString("artist"), args.optString("title"))
+                          "device_info" -> CerberusDevice.report(ctx)
                           "open_camera" -> CerberusApps.openCamera(ctx)
                           "take_photo" -> CerberusApps.takePhoto(ctx, args.optBoolean("front", false))
                           "camera_see" -> CerberusApps.seeCamera(ctx, args.optString("question"), args.optBoolean("front", false))
@@ -6195,10 +6655,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.6.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.9.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12.6
-          path: dist/Cerberus-v12.6.apk
+          name: Cerberus-v12.9
+          path: dist/Cerberus-v12.9.apk
