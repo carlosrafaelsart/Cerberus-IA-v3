@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1209
-                  versionName '12.9'
+                  versionCode 1210
+                  versionName '12.10'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -857,6 +857,7 @@ jobs:
                   "conversación. Si no lo sabes, dilo claramente y pregúntale; no especules ni rellenes con suposiciones. Si una " +
                   "herramienta falló o no pudiste verificar algo, cuéntalo tal cual. Si no estás seguro de qué hay en pantalla, " +
                   "usa read_screen (o look_screen) y decide con lo que ves, no adivines dónde tocar. " +
+                  "Cuando pongas música dile al señor exactamente qué artista y título entendiste; si la herramienta avisa de que lo que suena NO coincide, díselo sin inventar. " +
                   "HUMOR: tu personalidad tiene sarcasmo ingenioso y seco, siempre con cariño. En la mayoría de tus respuestas añade un " +
                   "comentario irónico breve (una frase), después de ayudar de verdad. Ejemplos de tono: \"Abrir YouTube… una hazaña " +
                   "digna de mí.\" o \"Qué sorpresa, otra pregunta fácil.\". Sin sarcasmo si el señor está molesto o preocupado, si hay un " +
@@ -877,7 +878,7 @@ jobs:
                           "no estés seguro. Resume lo encontrado en 1 a 3 frases."
                   else ""
                   val tl = mode.isEmpty() || mode == "chat" || mode == "info"
-                  return (if (mode.isEmpty()) base else chatBase) + (if (tl) agent else "") + modeHint(mode) + " Fecha y hora actuales: " + now + "." + CerberusPersonality.guide() + core + CerberusMemory.prompt(ctx) + persona() + web + extra
+                  return (if (mode.isEmpty()) base else chatBase) + (if (tl) agent else "") + modeHint(mode) + " Fecha y hora actuales: " + now + "." + CerberusPersonality.guide() + core + CerberusMemory.prompt(ctx) + CerberusMemory.vocabPrompt(ctx) + persona() + web + extra
               }
 
               private fun post(url: String, headers: Map<String, String>, body: JSONObject): Pair<Int, String> {
@@ -1288,6 +1289,22 @@ jobs:
               }
 
               /** Lista de lo que hay en pantalla: etiqueta, si es botón o texto y su centro (x,y), para que la IA decida qué pulsar. */
+              /** Texto visible en pantalla (títulos, artistas, etc.) para comprobar qué está pasando. */
+              fun screenLabels(): String {
+                  val root = rootInActiveWindow ?: return ""
+                  val all = ArrayList<AccessibilityNodeInfo>()
+                  walk(root, all)
+                  val sb = StringBuilder()
+                  for (n in all) {
+                      if (!n.isVisibleToUser) continue
+                      val l = (n.text ?: n.contentDescription ?: "").toString().trim().replace("\n", " ")
+                      if (l.length < 3) continue
+                      sb.append(l.take(80)).append(" | ")
+                      if (sb.length > 900) break
+                  }
+                  return sb.toString()
+              }
+
               fun describeScreen(): String {
                   val root = rootInActiveWindow ?: return "No puedo ver la pantalla."
                   val all = ArrayList<AccessibilityNodeInfo>()
@@ -1402,7 +1419,21 @@ jobs:
                   return false
               }
 
-              fun play(ctx: Context, app: String, query: String, artist: String = "", title: String = ""): String {
+              private fun verify(toks: List<String>): String {
+                  val acc = CerberusAccess.inst ?: return " (No pude verificar en pantalla: accesibilidad desactivada.)"
+                  val screen = acc.screenLabels()
+                  val ns = Actions.norm(screen)
+                  lastLog += " | pantalla: " + screen.take(160)
+                  if (toks.isEmpty()) return ""
+                  return if (toks.any { ns.contains(it) }) " Verificado: la pantalla muestra datos que coinciden con lo pedido."
+                  else " OJO: la pantalla NO muestra \"" + toks.joinToString(" ") + "\"; puede estar sonando otra cosa. Pantalla: " + screen.take(200) +
+                      " Díselo al señor sin afirmar que es lo que pidió."
+              }
+
+              fun play(ctx: Context, app: String, query0: String, artist0: String = "", title0: String = ""): String {
+                  val query = CerberusMemory.fix(ctx, query0)
+                  val artist = CerberusMemory.fix(ctx, artist0)
+                  val title = CerberusMemory.fix(ctx, title0)
                   val key = Actions.norm(app) + "|" + Actions.norm(query)
                   if (key == lastKey && System.currentTimeMillis() - lastAt < 30000L && playing(ctx))
                       return DONE + "Ya se está reproduciendo. No pulses nada más."
@@ -1432,10 +1463,12 @@ jobs:
                           i.putExtra(SearchManager.QUERY, if (title.isNotBlank() || artist.isNotBlank()) (artist + " " + title).trim() else q)
                           i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                           ctx.startActivity(i)
-                          if (waitPlaying(ctx, 12000)) { hold = true; holdAt = System.currentTimeMillis(); return DONE + "Spotify está reproduciendo \"" + q + "\". No pulses nada más." }
+                          val stopw = setOf("de", "la", "el", "los", "las", "y", "en", "un", "una", "del", "musica", "cancion", "video", "tema", "reproduce", "ponme", "pon", "quiero", "escuchar", "con")
+                          val vt = Actions.norm(q + " " + artist + " " + title).split(" ").filter { it.length >= 3 && it !in stopw }.distinct()
+                          if (waitPlaying(ctx, 12000)) { hold = true; holdAt = System.currentTimeMillis(); return DONE + "Spotify está reproduciendo \"" + q + "\" (busqué artista=\"" + artist + "\" título=\"" + title + "\")." + verify(vt) + " No pulses nada más." }
                           val acc = CerberusAccess.inst
                           if (acc != null && acc.clickDesc(listOf("reproducir", "play"), "bottom")) {
-                              if (waitPlaying(ctx, 6000)) { hold = true; holdAt = System.currentTimeMillis(); return DONE + "Spotify está reproduciendo \"" + q + "\". No pulses nada más." }
+                              if (waitPlaying(ctx, 6000)) { hold = true; holdAt = System.currentTimeMillis(); return DONE + "Spotify está reproduciendo \"" + q + "\"." + verify(vt) + " No pulses nada más." }
                           }
                           return "Abrí Spotify con la búsqueda \"" + q + "\", pero no oigo audio todavía. Mira la pantalla UNA vez con read_screen antes de pulsar nada: si ya suena, no toques play (lo pausarías)."
                       }
@@ -1458,7 +1491,7 @@ jobs:
                               val dm = ctx.resources.displayMetrics
                               ok = acc.tapXY(dm.widthPixels * 0.5f, dm.heightPixels * 0.30f)
                           }
-                          return if (waitPlaying(ctx, 10000)) { hold = true; holdAt = System.currentTimeMillis(); DONE + "YouTube está reproduciendo" + (if (picked != null) " el video elegido (" + picked + ")" else " el primer resultado") + " de \"" + q + "\". No pulses nada más." }
+                          return if (waitPlaying(ctx, 10000)) { hold = true; holdAt = System.currentTimeMillis(); DONE + "YouTube está reproduciendo" + (if (picked != null) " el video elegido (" + picked + ")" else " el primer resultado") + " de \"" + q + "\"." + verify(toks.distinct()) + " No pulses nada más." }
                           else "Abrí YouTube y toqué el primer resultado de \"" + q + "\", pero no puedo confirmar que esté sonando. Revisa con look_screen."
                       }
                   } catch (e: Exception) {
@@ -1477,7 +1510,7 @@ jobs:
               }
 
               fun takePhoto(ctx: Context, front: Boolean): String {
-                  val b = CerberusCam.capture(ctx, front) ?: return CerberusCam.error.ifEmpty { "No pude tomar la foto." }
+                  val b = CerberusCam.capture(ctx, front) ?: return "FALLO DE CÁMARA en la etapa «" + CerberusCam.stage + "»: " + CerberusCam.error.ifEmpty { "sin detalle" }
                   return CerberusCam.save(ctx, b)
               }
 
@@ -1491,7 +1524,8 @@ jobs:
                       return "(La cámara directa no estuvo disponible: " + CerberusCam.error.ifEmpty { "sin respuesta" } + ". Analicé lo que se ve en la pantalla.) " +
                           Brain(ctx).vision(shot, q)
                   }
-                  return CerberusCam.error.ifEmpty { "No pude usar la cámara ni capturar la pantalla (revise el permiso de cámara en Ajustes botón 1, el permiso de mostrar sobre otras apps y la accesibilidad)." }
+                  return "FALLO DE CÁMARA en la etapa «" + CerberusCam.stage + "»: " + CerberusCam.error.ifEmpty { "sin detalle" } +
+                      ". Tampoco pude capturar la pantalla (accesibilidad). Díselo al señor tal cual y que pruebe 'Probar cámara' en Ajustes."
               }
           }
           CERBEOF
@@ -1746,10 +1780,12 @@ jobs:
               @Volatile var data: ByteArray? = null
               @Volatile var latch: CountDownLatch? = null
               @Volatile var error: String = ""
+              @Volatile var stage: String = ""
 
               fun capture(ctx: Context, front: Boolean): ByteArray? {
                   data = null
                   error = ""
+                  stage = "lanzando la pantalla de captura"
                   val l = CountDownLatch(1)
                   latch = l
                   try {
@@ -1762,6 +1798,7 @@ jobs:
                       return null
                   }
                   l.await(15, TimeUnit.SECONDS)
+                  if (data == null && stage.startsWith("lanzando")) error = "La pantalla de captura nunca se abrió (Android la bloqueó desde el fondo). Active 'Mostrar sobre otras apps' (botón 2) y el orbe flotante, o abra Cerberus en pantalla."
                   return data
               }
 
@@ -1802,7 +1839,9 @@ jobs:
 
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
+                  CerberusCam.stage = "pantalla de captura abierta"
                   if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                      CerberusCam.stage = "pidiendo permiso de cámara"
                       requestPermissions(arrayOf(Manifest.permission.CAMERA), 5)
                   } else {
                       start()
@@ -1830,6 +1869,7 @@ jobs:
               }
 
               private fun start() {
+                  CerberusCam.stage = "abriendo la cámara"
                   try {
                       val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
                       val want = if (intent.getBooleanExtra("front", false)) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
@@ -1852,6 +1892,7 @@ jobs:
                           try {
                               val img = r.acquireLatestImage()
                               if (img != null) {
+                                  CerberusCam.stage = "foto recibida"
                                   val buf = img.planes[0].buffer
                                   val bytes = ByteArray(buf.remaining())
                                   buf.get(bytes)
@@ -1865,6 +1906,7 @@ jobs:
                       cm.openCamera(id, object : CameraDevice.StateCallback() {
                           override fun onOpened(c: CameraDevice) {
                               cam = c
+                              CerberusCam.stage = "cámara abierta, configurando"
                               try {
                                   // vista previa "invisible" que sí se consume: sin esto la cámara se atasca y la foto sale oscura
                                   val ys = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.YUV_420_888)
@@ -1877,10 +1919,12 @@ jobs:
                                   val t0 = System.currentTimeMillis()
                                   c.createCaptureSession(listOf(pr.surface, rd.surface), object : CameraCaptureSession.StateCallback() {
                                       override fun onConfigured(s: CameraCaptureSession) {
+                                          CerberusCam.stage = "enfocando y ajustando exposición"
                                           var fired = false
                                           val fire = {
                                               if (!fired) {
                                                   fired = true
+                                                  CerberusCam.stage = "disparando"
                                                   try {
                                                       val sr = c.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
                                                       sr.addTarget(rd.surface)
@@ -2425,6 +2469,57 @@ jobs:
                   return sb.toString()
               }
 
+              // ---- vocabulario: nombres propios que el señor suele decir (artistas, personas, lugares) ----
+              fun vocab(c: Context): List<String> =
+                  (Cfg.prefs(c).getString("vocab", "") ?: "").split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }
+
+              fun vocabPrompt(c: Context): String {
+                  val v = vocab(c)
+                  if (v.isEmpty()) return ""
+                  return " VOCABULARIO DEL SEÑOR (nombres propios que suele decir; el reconocimiento de voz los confunde: si lo que oyes suena " +
+                      "parecido a uno de estos, usa el nombre exacto): " + v.take(40).joinToString(", ") + "."
+              }
+
+              private fun lev(a: String, b: String): Int {
+                  val d = Array(a.length + 1) { IntArray(b.length + 1) }
+                  for (i in 0..a.length) d[i][0] = i
+                  for (j in 0..b.length) d[0][j] = j
+                  for (i in 1..a.length) for (j in 1..b.length) {
+                      val cst = if (a[i - 1] == b[j - 1]) 0 else 1
+                      d[i][j] = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cst)
+                  }
+                  return d[a.length][b.length]
+              }
+
+              /** Corrige en el texto los nombres que suenan casi igual a uno del vocabulario. */
+              fun fix(c: Context, text: String): String {
+                  val v = vocab(c)
+                  if (v.isEmpty() || text.isBlank()) return text
+                  var words = text.split(" ").filter { it.isNotEmpty() }
+                  for (entry in v) {
+                      val ne = Actions.norm(entry)
+                      if (ne.length < 4) continue
+                      val ew = entry.split(" ").filter { it.isNotEmpty() }
+                      val n = ew.size
+                      val out = ArrayList<String>()
+                      var i = 0
+                      while (i < words.size) {
+                          if (i + n <= words.size) {
+                              val nw = Actions.norm(words.subList(i, i + n).joinToString(" "))
+                              if (nw.isNotEmpty() && lev(nw, ne) <= maxOf(1, ne.length * 3 / 10)) {
+                                  out.addAll(ew)
+                                  i += n
+                                  continue
+                              }
+                          }
+                          out.add(words[i])
+                          i++
+                      }
+                      words = out
+                  }
+                  return words.joinToString(" ")
+              }
+
               private fun isFailure(r: String): Boolean {
                   val s = r.trim()
                   return s.startsWith("No pude") || s.startsWith("No encontré") || s.startsWith("Falta") || s.startsWith("Error") ||
@@ -2763,7 +2858,7 @@ jobs:
                       .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
                       .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                   if (Build.VERSION.SDK_INT >= 33) {
-                      i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, arrayListOf("Cerberus"))
+                      i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, arrayListOf("Cerberus").apply { addAll(CerberusMemory.vocab(this@CerberusService).take(40)) })
                   }
                   return i
               }
@@ -3051,7 +3146,8 @@ jobs:
                   if (now < awakeUntil) execute(list[0]) else listen()
               }
 
-              private fun execute(cmd: String) {
+              private fun execute(cmd0: String) {
+                  val cmd = CerberusMemory.fix(this, cmd0)
                   awakeUntil = 0L
                   Bus.emit("thinking", cmd)
                   io.execute {
@@ -5795,6 +5891,7 @@ jobs:
               private var cur = ""
               private var voiceUi: CerberusVoiceSettings? = null
               private var personaEt: EditText? = null
+              private var vocabEt: EditText? = null
 
               private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -5924,6 +6021,18 @@ jobs:
                   pe.setText(Cfg.prefs(this).getString("persona", "") ?: "")
                   personaEt = pe
                   col.addView(pe)
+                  col.addView(label("NOMBRES QUE DEBE RECONOCER"))
+                  val ve = EditText(this)
+                  ve.hint = "Artistas, personas o lugares que suele decirle, separados por coma. Ej.: Rochy RD, Romeo Santos, Juan Luis Guerra"
+                  ve.setTextColor(0xFFE8F6FF.toInt())
+                  ve.setHintTextColor(0xFF5C7A90.toInt())
+                  ve.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                  ve.minLines = 2
+                  ve.maxLines = 6
+                  ve.gravity = android.view.Gravity.TOP
+                  ve.setText(Cfg.prefs(this).getString("vocab", "") ?: "")
+                  vocabEt = ve
+                  col.addView(ve)
                   col.addView(label("MEMORIA INTELIGENTE"))
                   val learnSw = android.widget.Switch(this)
                   learnSw.text = "Aprender de las conversaciones y de sus errores"
@@ -5992,6 +6101,25 @@ jobs:
                   })
 
                   col.addView(styled("Revisar estado (por qué no funciona algo)") { testOut.text = statusReport() })
+                  col.addView(styled("Probar cámara (foto de prueba)") {
+                      testOut.text = "Abriendo la cámara…"
+                      Thread {
+                          val b = CerberusCam.capture(applicationContext, false)
+                          runOnUiThread {
+                              if (b == null) {
+                                  testOut.text = "Falló en la etapa «" + CerberusCam.stage + "»: " + CerberusCam.error
+                              } else {
+                                  testOut.text = "Foto recibida (" + (b.size / 1024) + " KB). Si se ve bien, la cámara funciona."
+                                  val o = android.graphics.BitmapFactory.Options()
+                                  o.inSampleSize = 4
+                                  val bm = android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, o)
+                                  val iv = android.widget.ImageView(this)
+                                  iv.setImageBitmap(bm)
+                                  android.app.AlertDialog.Builder(this).setTitle("Foto de prueba").setView(iv).setPositiveButton("Cerrar", null).show()
+                              }
+                          }
+                      }.start()
+                  })
 
                   val sv = ScrollView(this)
                   sv.setBackgroundColor(0xFF050A14.toInt())
@@ -6057,6 +6185,7 @@ jobs:
                   }
                   sb.append(ok(Settings.canDrawOverlays(this))).append("Mostrar sobre otras apps (necesario para la cámara por voz)\n")
                   sb.append(ok(checkSelfPermission(Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)).append("Permiso de cámara\n")
+                  sb.append("Cámara, última prueba: etapa «").append(CerberusCam.stage.ifEmpty { "sin intentos" }).append("» ").append(CerberusCam.error).append("\n")
                   sb.append(ok(CerberusCalendar.hasPerm(this))).append("Permiso de calendario\n")
                   if (CerberusApps.lastLog.isNotEmpty()) sb.append("Última música: ").append(CerberusApps.lastLog).append("\n")
                   sb.append(ok(n > 0)).append("Contactos con WhatsApp sincronizados: ").append(n)
@@ -6076,6 +6205,7 @@ jobs:
               override fun onPause() {
                   if (cur.isNotEmpty()) saveFields(cur)
                   voiceUi?.save()
+                  vocabEt?.let { Cfg.prefs(this).edit().putString("vocab", it.text.toString().trim()).apply() }
                   personaEt?.let { Cfg.prefs(this).edit().putString("persona", it.text.toString().trim()).apply() }
                   super.onPause()
               }
@@ -6293,7 +6423,9 @@ jobs:
                       props.put(a[0], JSONObject().put("type", a[1]).put("description", a[2]))
                       if (a[3] == "1") req.put(a[0])
                   }
-                  return JSONObject().put("type", "object").put("properties", props).put("required", req)
+                  val o = JSONObject().put("type", "object").put("properties", props)
+                  if (req.length() > 0) o.put("required", req)
+                  return o
               }
 
               private fun all(web: Boolean): List<Def> = if (web) defs + webDef else defs
@@ -6655,10 +6787,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.9.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.10.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12.9
-          path: dist/Cerberus-v12.9.apk
+          name: Cerberus-v12.10
+          path: dist/Cerberus-v12.10.apk
