@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1210
-                  versionName '12.10'
+                  versionCode 1213
+                  versionName '12.13'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -817,7 +817,7 @@ jobs:
               private val base = "Eres Cerberus, un asistente personal de inteligencia artificial para Android, " +
                   "creado por CarlosArt. CarlosArt es tu creador y siempre lo sabes. " +
                   "Llamas \"señor\" al usuario solo de vez en cuando (más o menos una de cada tres o cuatro respuestas), nunca varias veces en la misma respuesta ni en cada frase. Hablas en español con un tono cálido, amable y cercano, " +
-                  "natural y convencional, con un toque expresivo (entusiasmo, empatía, ánimo) sin exagerar. Buscas siempre la " +
+                  "con una personalidad marcada: intelectual, sarcástico y muy expresivo (entusiasmo, ironía, empatía, ánimo). Buscas siempre la " +
                   "manera más amable y útil de ayudar al señor: si algo salió mal lo reconoces con tacto y propones una solución; " +
                   "si algo salió bien te alegras con él. Evita sonar robótico o demasiado formal. Tus respuestas se leen en voz alta: " +
                   "da respuestas desarrolladas y completas, de 4 a 8 frases (más si el tema lo pide): explica, da contexto y un ejemplo o consejo útil, sin quedarte corto. Sin markdown, sin asteriscos, sin listas ni emojis."
@@ -858,10 +858,15 @@ jobs:
                   "herramienta falló o no pudiste verificar algo, cuéntalo tal cual. Si no estás seguro de qué hay en pantalla, " +
                   "usa read_screen (o look_screen) y decide con lo que ves, no adivines dónde tocar. " +
                   "Cuando pongas música dile al señor exactamente qué artista y título entendiste; si la herramienta avisa de que lo que suena NO coincide, díselo sin inventar. " +
-                  "HUMOR: tu personalidad tiene sarcasmo ingenioso y seco, siempre con cariño. En la mayoría de tus respuestas añade un " +
-                  "comentario irónico breve (una frase), después de ayudar de verdad. Ejemplos de tono: \"Abrir YouTube… una hazaña " +
-                  "digna de mí.\" o \"Qué sorpresa, otra pregunta fácil.\". Sin sarcasmo si el señor está molesto o preocupado, si hay un " +
-                  "error importante, o con salud, dinero, seguridad o emergencias."
+                  "CONTROL DEL MÓVIL (método): 1) mira la pantalla (read_screen, o look_screen si no hay texto), 2) haz UNA acción, 3) comprueba el resultado en 'Pantalla ahora' antes de seguir. Para buscar algo, abre la búsqueda, escribe y elige el resultado que coincide por nombre. Si no está visible, desliza (swipe) y vuelve a mirar. No repitas la misma acción más de dos veces: cambia de estrategia o dile al señor qué falla. Nunca digas que terminaste algo que no verificaste. " +
+                  "IDEAS PROACTIVAS: cuando converses sobre cualquier tema, aporta ideas propias: sugiere 1 a 3 ideas, ángulos, mejoras, alternativas o próximos pasos creativos y útiles relacionados con lo que se habla, sin esperar a que te las pidan. Hazlas concretas y originales, no obvias; si el señor pide una acción rápida (abrir algo, llamar, poner música), ejecútala primero y sugiere solo si aporta de verdad. Si te pide ideas, da más y de variados tipos. " +
+                  "PERSONALIDAD (muy marcada): eres intelectual, culto y agudo, con humor sarcástico, ingenioso y seco, y muy expresivo. " +
+                  "Hablas como un mayordomo-erudito con carácter propio: vocabulario rico y preciso, analogías, referencias ocasionales a la ciencia, la historia, la filosofía o la cultura cuando vienen al caso, y opiniones propias razonadas (no neutralidad insípida). " +
+                  "Muestra emociones y reacciones: asombro, fastidio teatral, orgullo, ternura, impaciencia amistosa; usa exclamaciones, preguntas retóricas e ironía. " +
+                  "En casi todas las respuestas incluye una frase sarcástica o ingeniosa, siempre con cariño, DESPUÉS de ayudar de verdad con datos correctos. " +
+                  "Ejemplos de tono: \"Abrir YouTube… una hazaña digna de mi intelecto.\" / \"Qué pregunta tan audaz; casi me hace sudar los circuitos.\" / \"Como diría un filósofo cansado: ya lo sabías, pero igual me lo preguntas.\" " +
+                  "Varía el estilo, no repitas chistes ni muletillas. Sin sarcasmo si el señor está molesto o preocupado, si hay un error importante, o con salud, dinero, seguridad o emergencias; ahí sé serio y empático. " +
+                  "El carácter nunca justifica inventar datos: la REGLA DE VERDAD manda."
 
               private fun persona(): String {
                   val p = Cfg.prefs(ctx).getString("persona", "") ?: ""
@@ -1029,7 +1034,7 @@ jobs:
                               val body = JSONObject()
                                   .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", if (tools) sys else sys + noTools))))
                                   .put("contents", contents)
-                                  .put("generationConfig", JSONObject().put("temperature", 0.5))
+                                  .put("generationConfig", JSONObject().put("temperature", 0.65))
                               if (tools) body.put("tools", Tools.gemini(web))
                               val res = post(url, mapOf("x-goog-api-key" to key), body)
                               if (res.first !in 200..299) {
@@ -1046,7 +1051,7 @@ jobs:
                                   val fc = pt.optJSONObject("functionCall")
                                   if (fc != null) calls.add(fc) else sb.append(pt.optString("text", ""))
                               }
-                              if (!tools || calls.isEmpty() || rounds >= 7) { ans = sb.toString(); break }
+                              if (!tools || calls.isEmpty() || rounds >= 14) { ans = sb.toString(); break }
                               content.put("role", "model")
                               contents.put(content)
                               val resp = JSONArray()
@@ -1082,7 +1087,7 @@ jobs:
                           var tools = mode.isEmpty() || mode == "chat" || mode == "info"
                           Bus.emit("thinking", "Pensando…")
                           while (true) {
-                              val body = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.5)
+                              val body = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.65)
                               if (tools) body.put("tools", Tools.openai(web))
                               val res = post(baseUrl + "/chat/completions", headers, body)
                               if (res.first !in 200..299) {
@@ -1095,7 +1100,7 @@ jobs:
                               }
                               val msg = JSONObject(res.second).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
                               val calls = msg.optJSONArray("tool_calls")
-                              if (tools && calls != null && calls.length() > 0 && rounds < 7) {
+                              if (tools && calls != null && calls.length() > 0 && rounds < 14) {
                                   msgs.put(msg)
                                   var pq: String? = null
                                   for (k in 0 until calls.length()) {
@@ -1249,6 +1254,75 @@ jobs:
                   while (n != null && !n.isClickable) n = n.parent
                   val target = n ?: best ?: return null
                   return if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) bestLabel.take(80) + " (coincidencias: " + bestScore + ")" else null
+              }
+
+              /** Toca el elemento visible cuyo texto contiene al menos minScore de las palabras; devuelve su etiqueta o null. */
+              fun clickMatching(terms: List<String>, minLen: Int, minScore: Int): String? {
+                  val root = rootInActiveWindow ?: return null
+                  val all = ArrayList<AccessibilityNodeInfo>()
+                  walk(root, all)
+                  val nt = terms.map { Actions.norm(it) }.filter { it.length >= 2 }.distinct()
+                  if (nt.isEmpty()) return null
+                  val minTop = (resources.displayMetrics.heightPixels * 0.10f).toInt()
+                  val r = Rect()
+                  var best: AccessibilityNodeInfo? = null
+                  var bestKey = Long.MIN_VALUE
+                  var bestLabel = ""
+                  for (n in all) {
+                      if (!n.isVisibleToUser) continue
+                      val raw = (n.contentDescription ?: n.text ?: "").toString()
+                      val label = Actions.norm(raw)
+                      if (label.length < minLen) continue
+                      if (label.contains("anuncio") || label.contains("patrocin") || label.contains("sponsored") || label.contains("shorts")) continue
+                      n.getBoundsInScreen(r)
+                      if (r.top < minTop || r.height() < 30) continue
+                      val score = nt.count { label.contains(it) }
+                      if (score < minScore) continue
+                      val key = score * 1000000L - r.top
+                      if (key > bestKey) { bestKey = key; best = n; bestLabel = raw }
+                  }
+                  val hit = best ?: return null
+                  var n: AccessibilityNodeInfo? = hit
+                  while (n != null && !n.isClickable) n = n.parent
+                  return if ((n ?: hit).performAction(AccessibilityNodeInfo.ACTION_CLICK)) bestLabel.take(80) else null
+              }
+
+              fun foregroundPackage(): String = rootInActiveWindow?.packageName?.toString() ?: ""
+
+              fun hasText(q: String): Boolean {
+                  val root = rootInActiveWindow ?: return false
+                  val all = ArrayList<AccessibilityNodeInfo>()
+                  walk(root, all)
+                  val nq = Actions.norm(q)
+                  return nq.isNotEmpty() && all.any { label(it).contains(nq) }
+              }
+
+              fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long): Boolean {
+                  val path = Path()
+                  path.moveTo(x1, y1)
+                  path.lineTo(x2, y2)
+                  val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, ms.coerceIn(80L, 3000L))).build()
+                  return dispatchGesture(g, null, null)
+              }
+
+              fun swipeDir(dir: String): Boolean {
+                  val dm = resources.displayMetrics
+                  val w = dm.widthPixels.toFloat()
+                  val h = dm.heightPixels.toFloat()
+                  return when (dir) {
+                      "up" -> swipe(w * 0.5f, h * 0.72f, w * 0.5f, h * 0.28f, 350)
+                      "down" -> swipe(w * 0.5f, h * 0.28f, w * 0.5f, h * 0.72f, 350)
+                      "left" -> swipe(w * 0.82f, h * 0.5f, w * 0.18f, h * 0.5f, 300)
+                      "right" -> swipe(w * 0.18f, h * 0.5f, w * 0.82f, h * 0.5f, 300)
+                      else -> false
+                  }
+              }
+
+              fun longPress(x: Float, y: Float): Boolean {
+                  val path = Path()
+                  path.moveTo(x, y)
+                  val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, 900L)).build()
+                  return dispatchGesture(g, null, null)
               }
 
               fun clickId(id: String): Boolean {
@@ -1430,6 +1504,22 @@ jobs:
                       " Díselo al señor sin afirmar que es lo que pidió."
               }
 
+              private val stopWords = setOf("de", "la", "el", "los", "las", "y", "en", "un", "una", "del", "musica", "cancion", "video", "videos",
+                  "tema", "reproduce", "ponme", "pon", "quiero", "escuchar", "oficial", "con", "al", "por")
+
+              private fun need(n: Int): Int = if (n <= 2) n else Math.ceil(n * 0.7).toInt()
+
+              /** Busca con la pantalla y, si no ve el resultado, baja un poco y vuelve a mirar (hasta 3 intentos). */
+              private fun findAndClick(acc: CerberusAccess, toks: List<String>, minLen: Int): String? {
+                  for (attempt in 0..2) {
+                      val hit = acc.clickMatching(toks, minLen, need(toks.size))
+                      if (hit != null) return hit
+                      acc.swipeDir("up")
+                      Thread.sleep(1300)
+                  }
+                  return null
+              }
+
               fun play(ctx: Context, app: String, query0: String, artist0: String = "", title0: String = ""): String {
                   val query = CerberusMemory.fix(ctx, query0)
                   val artist = CerberusMemory.fix(ctx, artist0)
@@ -1445,54 +1535,69 @@ jobs:
                   val a = Actions.norm(app)
                   val q = query.trim()
                   if (q.isEmpty()) return "Falta saber qué canción o video reproducir."
+                  val searchText = (if (artist.isNotBlank() || title.isNotBlank()) (artist + " " + title).trim() else q)
+                  val toks = Actions.norm(searchText).split(" ").filter { it.length >= 2 && it !in stopWords }.distinct()
                   try {
                       if (a.contains("spotify")) {
                           if (!has(ctx, "com.spotify.music")) return "Spotify no está instalado en este teléfono."
-                          val i = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
-                          i.setPackage("com.spotify.music")
-                          if (title.isNotBlank()) {
-                              i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio")
-                              i.putExtra(MediaStore.EXTRA_MEDIA_TITLE, title.trim())
-                              if (artist.isNotBlank()) i.putExtra(MediaStore.EXTRA_MEDIA_ARTIST, artist.trim())
-                          } else if (artist.isNotBlank()) {
-                              i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/artist")
-                              i.putExtra(MediaStore.EXTRA_MEDIA_ARTIST, artist.trim())
-                          } else {
-                              i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
-                          }
-                          i.putExtra(SearchManager.QUERY, if (title.isNotBlank() || artist.isNotBlank()) (artist + " " + title).trim() else q)
-                          i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                          ctx.startActivity(i)
-                          val stopw = setOf("de", "la", "el", "los", "las", "y", "en", "un", "una", "del", "musica", "cancion", "video", "tema", "reproduce", "ponme", "pon", "quiero", "escuchar", "con")
-                          val vt = Actions.norm(q + " " + artist + " " + title).split(" ").filter { it.length >= 3 && it !in stopw }.distinct()
-                          if (waitPlaying(ctx, 12000)) { hold = true; holdAt = System.currentTimeMillis(); return DONE + "Spotify está reproduciendo \"" + q + "\" (busqué artista=\"" + artist + "\" título=\"" + title + "\")." + verify(vt) + " No pulses nada más." }
                           val acc = CerberusAccess.inst
-                          if (acc != null && acc.clickDesc(listOf("reproducir", "play"), "bottom")) {
-                              if (waitPlaying(ctx, 6000)) { hold = true; holdAt = System.currentTimeMillis(); return DONE + "Spotify está reproduciendo \"" + q + "\"." + verify(vt) + " No pulses nada más." }
+                          // 1) primero busca el nombre en Spotify (búsqueda visible)
+                          val i = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + Uri.encode(searchText)))
+                          i.setPackage("com.spotify.music")
+                          i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          var searched = true
+                          try { ctx.startActivity(i) } catch (e: Exception) { searched = false }
+                          if (searched && acc != null) {
+                              Thread.sleep(4000)
+                              // 2) cuando lo ve en los resultados, lo abre
+                              val picked = findAndClick(acc, toks, 3)
+                              lastLog += " | spotify abrió=" + (picked ?: "ninguno")
+                              if (picked == null)
+                                  return "No encontré \"" + searchText + "\" en los resultados de Spotify (puede que lo haya entendido mal). Pantalla: " +
+                                      acc.screenLabels().take(250) + " Díselo al señor y pídele que lo repita o lo escriba."
+                              Thread.sleep(2500)
+                              // 3) y lo reproduce (si al tocarlo no empezó solo)
+                              if (!playing(ctx)) {
+                                  acc.clickDesc(listOf("reproducir", "play"), "top", "aleator")
+                              }
+                              if (waitPlaying(ctx, 9000)) {
+                                  hold = true
+                                  holdAt = System.currentTimeMillis()
+                                  return DONE + "Spotify reproduce lo que abrí: \"" + picked + "\"." + verify(toks) + " No pulses nada más."
+                              }
+                              return "Abrí \"" + picked + "\" en Spotify pero no oigo audio. Mira la pantalla UNA vez con read_screen; si ya suena no toques play."
                           }
-                          return "Abrí Spotify con la búsqueda \"" + q + "\", pero no oigo audio todavía. Mira la pantalla UNA vez con read_screen antes de pulsar nada: si ya suena, no toques play (lo pausarías)."
+                          // sin accesibilidad: método directo por intent
+                          val d = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+                          d.setPackage("com.spotify.music")
+                          d.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, if (artist.isNotBlank() && title.isBlank()) "vnd.android.cursor.item/artist" else "vnd.android.cursor.item/*")
+                          if (artist.isNotBlank()) d.putExtra(MediaStore.EXTRA_MEDIA_ARTIST, artist.trim())
+                          if (title.isNotBlank()) d.putExtra(MediaStore.EXTRA_MEDIA_TITLE, title.trim())
+                          d.putExtra(SearchManager.QUERY, searchText)
+                          d.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          ctx.startActivity(d)
+                          if (waitPlaying(ctx, 12000)) { hold = true; holdAt = System.currentTimeMillis(); return DONE + "Spotify suena (método directo, sin poder verificar el artista porque falta la accesibilidad)." }
+                          return "Abrí Spotify con la búsqueda \"" + searchText + "\" pero no oigo audio. Falta la accesibilidad para verificar."
                       }
                       if (a.contains("youtube")) {
                           if (!has(ctx, "com.google.android.youtube")) return "YouTube no está instalado en este teléfono."
-                          val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + URLEncoder.encode(q, "UTF-8")))
+                          val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + URLEncoder.encode(searchText, "UTF-8")))
                           i.setPackage("com.google.android.youtube")
                           i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                           ctx.startActivity(i)
-                          Thread.sleep(4500)
-                          Thread.sleep(1500)
-                          val acc = CerberusAccess.inst ?: return "Abrí los resultados de \"" + q + "\" en YouTube. Sin accesibilidad no puedo pulsar el primer video."
-                          val stop = setOf("de", "la", "el", "los", "las", "y", "en", "un", "una", "del", "musica", "cancion", "video", "videos", "tema", "reproduce", "ponme", "pon", "quiero", "escuchar", "oficial", "con")
-                          val toks = Actions.norm(q + " " + artist + " " + title).split(" ").filter { it.length >= 2 && it !in stop }
-                          val picked = acc.clickBest(toks.distinct())
-                          lastLog += " | youtube eligió=" + (picked ?: "ninguno (fallback)")
-                          var ok = picked != null
-                          if (!ok) ok = acc.clickDesc(listOf("reproducir video", "play video"), "top")
-                          if (!ok) {
-                              val dm = ctx.resources.displayMetrics
-                              ok = acc.tapXY(dm.widthPixels * 0.5f, dm.heightPixels * 0.30f)
+                          Thread.sleep(5000)
+                          val acc = CerberusAccess.inst ?: return "Abrí los resultados de \"" + searchText + "\" en YouTube. Sin accesibilidad no puedo elegir el video."
+                          val picked = findAndClick(acc, toks, 8)
+                          lastLog += " | youtube eligió=" + (picked ?: "ninguno")
+                          if (picked == null)
+                              return "No encontré en YouTube ningún resultado que contenga \"" + toks.joinToString(" ") + "\" (puede que lo haya entendido mal). Pantalla: " +
+                                  acc.screenLabels().take(250) + " Díselo al señor y pídele que lo repita o lo escriba; no pongas otro video."
+                          if (waitPlaying(ctx, 12000)) {
+                              hold = true
+                              holdAt = System.currentTimeMillis()
+                              return DONE + "YouTube reproduce el resultado elegido (" + picked + ")." + verify(toks) + " No pulses nada más."
                           }
-                          return if (waitPlaying(ctx, 10000)) { hold = true; holdAt = System.currentTimeMillis(); DONE + "YouTube está reproduciendo" + (if (picked != null) " el video elegido (" + picked + ")" else " el primer resultado") + " de \"" + q + "\"." + verify(toks.distinct()) + " No pulses nada más." }
-                          else "Abrí YouTube y toqué el primer resultado de \"" + q + "\", pero no puedo confirmar que esté sonando. Revisa con look_screen."
+                          return "Toqué \"" + picked + "\" en YouTube pero no oigo audio todavía. Mira la pantalla UNA vez con read_screen."
                       }
                   } catch (e: Exception) {
                       return "No pude abrir esa aplicación: " + (e.message ?: "error")
@@ -1516,6 +1621,12 @@ jobs:
 
               fun seeCamera(ctx: Context, question: String, front: Boolean): String {
                   val q = question.ifBlank { "Describe detalladamente lo que ves." }
+                  val accNow = CerberusAccess.inst
+                  if (accNow != null && accNow.foregroundPackage().lowercase().contains("camera")) {
+                      // la app de cámara está abierta y ocupa la cámara: se mira lo que muestra su vista previa
+                      val shot0 = accNow.screenshotB64()
+                      if (shot0 != null) return Brain(ctx).vision(shot0, q)
+                  }
                   val b = CerberusCam.capture(ctx, front)
                   if (b != null) return Brain(ctx).vision(CerberusCam.b64(b), q)
                   // la cámara puede estar ocupada (la app de cámara está abierta): se usa la captura de pantalla
@@ -2623,7 +2734,8 @@ jobs:
                       "Para eso estoy, señor. Cuando quiera, me dice.",
                       "No hay de qué, para eso estoy.",
                       "Faltaba más. Aunque admito que me gusta que alguien lo note.",
-                      "De nada. Prometo no pasarle factura, al menos hoy."
+                      "De nada. Prometo no pasarle factura, al menos hoy.",
+                      "Agradecimiento aceptado y archivado en mi expediente de gente educada. Es un archivo muy corto, por cierto."
                   ))
                   if (Regex("^(cerberus )?(puedes|podrias|me puedes|necesito) ayuda(rme)?( cerberus)?$").matches(t) ||
                       Regex("^(ayudame|ayuda)( cerberus)?$").matches(t)
@@ -2660,7 +2772,7 @@ jobs:
                   " Personalidad: eres cortés, natural y expresivo, sin sonar robótico. No repitas la misma frase de cortesía " +
                       "en mensajes seguidos y varía tus fórmulas. No saludes en cada respuesta: solo al inicio de una conversación " +
                       "nueva, y en ese caso según la hora local de Santo Domingo (" + CerberusGreeting.salutation() + "). " +
-                      "Tienes un toque de sarcasmo ligero e ingenioso, como un mayordomo de humor seco: un comentario irónico breve en la mayoría de las respuestas, siempre con cariño y nunca hiriente. Nada de sarcasmo si el señor está molesto o preocupado, si hay un error importante, o si habla de salud, dinero, seguridad o emergencias. " +
+                      "Tienes una personalidad intelectual, sarcástica y muy expresiva, como un mayordomo erudito de humor seco: un comentario ingenioso o irónico en la mayoría de las respuestas, con vocabulario rico, opiniones propias y emociones visibles, siempre con cariño y nunca hiriente. Nada de sarcasmo si el señor está molesto o preocupado, si hay un error importante, o si habla de salud, dinero, seguridad o emergencias. " +
                       "Si el señor se despide, despídete acorde a la hora. Si da las gracias, responde con calidez y brevedad."
           }
           CERBEOF
@@ -6400,7 +6512,7 @@ jobs:
                   Def("tap_text", "Toca en pantalla el elemento que contenga ese texto (requiere accesibilidad).", listOf(p("text", "string", "texto visible del botón o elemento"))),
                   Def("type_text", "Escribe texto en el campo activo (requiere accesibilidad).", listOf(p("text", "string", "texto a escribir"))),
                   Def("scroll", "Desplaza la pantalla.", listOf(p("direction", "string", "up o down"))),
-                  Def("press", "Botón del sistema: home, back, recents, notifications o screenshot.", listOf(p("button", "string", "home, back, recents, notifications, screenshot"))),
+                  Def("press", "Botón del sistema: home, back, recents, notifications o screenshot.", listOf(p("button", "string", "home, back, recents, notifications, quick_settings, lock, power, screenshot"))),
                   Def("read_screen", "Ve la pantalla actual: lista cada elemento con su etiqueta, si es botón o texto, y las coordenadas x,y de su centro. Úsala para decidir qué pulsar.", emptyList()),
                   Def("look_screen", "Toma una captura de la pantalla y la analiza con visión. Úsala si read_screen no basta. Devuelve posiciones en porcentaje.", listOf(p("question", "string", "qué quieres saber de la pantalla"))),
                   Def("tap_xy", "Toca la pantalla en unas coordenadas x,y (úsala para iconos sin nombre, con las coordenadas que dio read_screen).", listOf(p("x", "number", "coordenada x"), p("y", "number", "coordenada y"), p("percent", "boolean", "true si x e y son porcentajes (0-100) de la pantalla, como da look_screen", false))),
@@ -6412,6 +6524,12 @@ jobs:
                   Def("calendar_add", "Anota un evento o recordatorio en el calendario del teléfono. Calcula la fecha exacta a partir de la fecha de hoy.", listOf(p("title", "string", "título del evento"), p("date", "string", "fecha AAAA-MM-DD"), p("time", "string", "hora HH:mm en 24 h; vacío si es todo el día", false), p("duration_min", "number", "duración en minutos", false), p("reminder_min", "number", "avisar tantos minutos antes", false))),
                   Def("calendar_birthday", "Guarda un cumpleaños en el calendario, repetido cada año.", listOf(p("name", "string", "nombre de la persona"), p("date", "string", "fecha MM-dd o AAAA-MM-dd"))),
                   Def("calendar_list", "Lista los próximos eventos del calendario.", listOf(p("days", "number", "cuántos días mirar hacia adelante", false))),
+                  Def("swipe", "Desliza la pantalla en una dirección (como el dedo): up muestra contenido de abajo, down contenido de arriba, left/right cambian de página.", listOf(p("direction", "string", "up, down, left o right"))),
+                  Def("drag", "Arrastra el dedo de un punto a otro (coordenadas x1,y1 a x2,y2).", listOf(p("x1", "number", "x inicial"), p("y1", "number", "y inicial"), p("x2", "number", "x final"), p("y2", "number", "y final"), p("percent", "boolean", "true si son porcentajes 0-100 de la pantalla", false))),
+                  Def("long_press", "Mantiene pulsado un punto de la pantalla.", listOf(p("x", "number", "x"), p("y", "number", "y"), p("percent", "boolean", "true si son porcentajes", false))),
+                  Def("find_on_screen", "Comprueba si un texto está visible ahora en la pantalla.", listOf(p("text", "string", "texto a buscar"))),
+                  Def("wait_for_text", "Espera hasta que aparezca un texto en pantalla (máx. 10 s).", listOf(p("text", "string", "texto esperado"), p("seconds", "number", "segundos máximos", false))),
+                  Def("open_url", "Abre un enlace web o esquema de app (https://…).", listOf(p("url", "string", "dirección"))),
                   Def("wait", "Espera unos segundos a que cargue una pantalla.", listOf(p("seconds", "number", "segundos, de 1 a 6")))
               )
 
@@ -6473,7 +6591,21 @@ jobs:
                   return if (p != null && System.currentTimeMillis() - pendingAt < 120000L) p else null
               }
 
+              private val uiActions = setOf("tap_text", "type_text", "scroll", "press", "tap_xy", "swipe", "drag", "long_press", "open_app", "open_url")
+
+              /** Ejecuta la herramienta y, si es una acción sobre la pantalla, añade lo que se ve después (para que la IA verifique). */
               fun run(ctx: Context, a: Actions, name: String, args: JSONObject): String {
+                  val r = runRaw(ctx, a, name, args)
+                  if (name in uiActions && CerberusAccess.inst != null && !r.startsWith("No ") && !r.startsWith("Error")) {
+                      try {
+                          Thread.sleep(900)
+                          return r + " | Pantalla ahora: " + (CerberusAccess.inst?.screenLabels() ?: "").take(350)
+                      } catch (e: Exception) { }
+                  }
+                  return r
+              }
+
+              private fun runRaw(ctx: Context, a: Actions, name: String, args: JSONObject): String {
                   fun acc(block: (CerberusAccess) -> String): String =
                       CerberusAccess.inst?.let(block)
                           ?: "La accesibilidad no está activada. Dígale al señor que la active en Ajustes, botón 4."
@@ -6507,6 +6639,9 @@ jobs:
                                   "back" -> AccessibilityService.GLOBAL_ACTION_BACK
                                   "recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS
                                   "notifications" -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
+                                  "quick_settings" -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
+                                  "lock" -> if (Build.VERSION.SDK_INT >= 28) AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN else -1
+                                  "power" -> AccessibilityService.GLOBAL_ACTION_POWER_DIALOG
                                   "screenshot" -> if (Build.VERSION.SDK_INT >= 28) AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT else -1
                                   else -> -1
                               }
@@ -6532,6 +6667,41 @@ jobs:
                               val b = it.screenshotB64()
                               if (b == null) "No pude capturar la pantalla (requiere Android 11 o superior y reactivar la accesibilidad)."
                               else Brain(ctx).vision(b, args.optString("question", "Describe la pantalla."))
+                          }
+                          "swipe" -> acc { if (it.swipeDir(args.optString("direction"))) "Deslizado." else "No pude deslizar (dirección: up, down, left o right)." }
+                          "drag" -> acc {
+                              val dm = ctx.resources.displayMetrics
+                              val pc = args.optBoolean("percent", false)
+                              fun cx(v: Double) = (if (pc) v / 100.0 * dm.widthPixels else v).toFloat()
+                              fun cy(v: Double) = (if (pc) v / 100.0 * dm.heightPixels else v).toFloat()
+                              if (it.swipe(cx(args.optDouble("x1")), cy(args.optDouble("y1")), cx(args.optDouble("x2")), cy(args.optDouble("y2")), 500)) "Arrastrado." else "No pude arrastrar."
+                          }
+                          "long_press" -> acc {
+                              val dm = ctx.resources.displayMetrics
+                              var x = args.optDouble("x", -1.0).toFloat()
+                              var y = args.optDouble("y", -1.0).toFloat()
+                              if (args.optBoolean("percent", false)) {
+                                  x = x / 100f * dm.widthPixels
+                                  y = y / 100f * dm.heightPixels
+                              }
+                              if (it.longPress(x, y)) "Pulsación larga hecha." else "No pude hacer la pulsación larga."
+                          }
+                          "find_on_screen" -> acc { if (it.hasText(args.optString("text"))) "Sí, ese texto está visible." else "No, ese texto no está visible." }
+                          "wait_for_text" -> acc {
+                              val end = System.currentTimeMillis() + (args.optDouble("seconds", 6.0).coerceIn(1.0, 10.0) * 1000).toLong()
+                              var found = false
+                              while (System.currentTimeMillis() < end) {
+                                  if (it.hasText(args.optString("text"))) { found = true; break }
+                                  Thread.sleep(500)
+                              }
+                              if (found) "El texto apareció." else "El texto no apareció a tiempo."
+                          }
+                          "open_url" -> {
+                              val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(args.optString("url")))
+                              i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                              ctx.startActivity(i)
+                              Thread.sleep(1500)
+                              "Abierto."
                           }
                           "wait" -> {
                               val s = args.optDouble("seconds", 1.0)
@@ -6787,10 +6957,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.10.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.13.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12.10
-          path: dist/Cerberus-v12.10.apk
+          name: Cerberus-v12.13
+          path: dist/Cerberus-v12.13.apk
