@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1216
-                  versionName '12.16'
+                  versionCode 1219
+                  versionName '12.19'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -2221,6 +2221,44 @@ jobs:
           }
           CERBEOF
           mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusCrash.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.content.Context
+          import java.io.File
+          import java.io.PrintWriter
+          import java.io.StringWriter
+
+          /** Guarda el motivo del último cierre inesperado para poder verlo en "Revisar estado". */
+          object CerberusCrash {
+              @Volatile private var installed = false
+
+              fun install(ctx: Context) {
+                  if (installed) return
+                  installed = true
+                  val app = ctx.applicationContext
+                  val prev = Thread.getDefaultUncaughtExceptionHandler()
+                  Thread.setDefaultUncaughtExceptionHandler { t, e ->
+                      try {
+                          val sw = StringWriter()
+                          e.printStackTrace(PrintWriter(sw))
+                          File(app.filesDir, "crash.txt").writeText(
+                              "Hilo: " + t.name + "\n" + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "\n" + sw.toString().take(3500)
+                          )
+                      } catch (x: Throwable) { }
+                      prev?.uncaughtException(t, e)
+                  }
+              }
+
+              fun last(ctx: Context): String = try {
+                  val f = File(ctx.filesDir, "crash.txt")
+                  if (f.exists()) f.readText() else ""
+              } catch (e: Exception) { "" }
+
+              fun clear(ctx: Context) { try { File(ctx.filesDir, "crash.txt").delete() } catch (e: Exception) { } }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
           cat > app/src/main/java/com/carlosart/cerberus/CerberusDevice.kt <<'CERBEOF'
           package com.carlosart.cerberus
 
@@ -3290,6 +3328,7 @@ jobs:
 
               override fun onCreate() {
                   super.onCreate()
+                  CerberusCrash.install(this)
                   actions = Actions(this)
                   brain = Brain(this)
                   startAsForeground()
@@ -3345,6 +3384,26 @@ jobs:
                   return START_STICKY
               }
 
+              private var lastNotif = ""
+              /** Texto vivo en la notificación: así se sabe, fuera de la app, si Cerberus escucha. */
+              private fun updateNotif(text: String) {
+                  if (text == lastNotif) return
+                  lastNotif = text
+                  try {
+                      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                      val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                      val n = Notification.Builder(this, "cerberus")
+                          .setContentTitle("Cerberus")
+                          .setContentText(text)
+                          .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                          .setContentIntent(open)
+                          .setOnlyAlertOnce(true)
+                          .setOngoing(true)
+                          .build()
+                      nm.notify(1, n)
+                  } catch (e: Exception) { }
+              }
+
               private fun startAsForeground() {
                   val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                   if (Build.VERSION.SDK_INT >= 26) {
@@ -3395,9 +3454,10 @@ jobs:
                       }
                       Bus.level = 0f
                       // tras responder, puede seguir hablando 10 s sin repetir el nombre
-                      awakeUntil = maxOf(awakeUntil, System.currentTimeMillis() + 10000)
+                      awakeUntil = maxOf(awakeUntil, System.currentTimeMillis() + 15000)
                       Bus.emit("idle", "")
                       listen()
+                      resumeMusicIfNeeded()
                   }
               }
 
@@ -3413,6 +3473,7 @@ jobs:
                   try { rec?.cancel() } catch (e: Exception) { }
                   if (!CerberusApps.hold) main.postDelayed({ startMonitor() }, 600)
                   Bus.emit("speaking", text)
+                  updateNotif("🔊 " + text.take(60))
                   val parts = CerberusVoice.chunks(spoken)
                   for ((i, part) in parts.withIndex()) {
                       val id = if (i == parts.size - 1) "cerberus" else "cerberus_part$i"
@@ -3441,6 +3502,7 @@ jobs:
                       .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3200L)
                       .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
                       .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
                   if (Build.VERSION.SDK_INT >= 33) {
                       i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, arrayListOf("Cerberus").apply { addAll(CerberusMemory.vocab(this@CerberusService).take(40)) })
                   }
@@ -3463,6 +3525,16 @@ jobs:
                           holdPolling = true
                           Bus.emit("idle", "Micrófono apagado. Toque el cerebro o el orbe para hablarme.")
                           main.postDelayed({ holdPolling = false; startNow() }, 4000)
+                      }
+                      return
+                  }
+                  if (!Cfg.prefs(this).getBoolean("wake_music", false) && System.currentTimeMillis() > forceListenUntil && CerberusApps.musicActive(this)) {
+                      // cualquier música (YouTube, Spotify…) se pausa cuando el reconocedor de Android toma el audio: no se escucha hasta que pare
+                      if (!holdPolling) {
+                          holdPolling = true
+                          updateNotif("🎵 Música sonando: micrófono en pausa. Toque el orbe o el cerebro para hablarme.")
+                          Bus.emit("idle", "Música sonando. Toque el cerebro o el orbe para hablarme.")
+                          main.postDelayed({ holdPolling = false; startNow() }, 3000)
                       }
                       return
                   }
@@ -3500,6 +3572,7 @@ jobs:
                   }
                   val awake = System.currentTimeMillis() < awakeUntil
                   Bus.emit("listening", if (awake) "Escuchando…" else "Diga \"Cerberus\"…")
+                  updateNotif(if (awake) "🎙 Escuchando…" else "🎙 Escuchando: diga \"Cerberus\"")
               }
 
               /** Si el reconocedor se queda mudo sin avisar, lo reinicia. */
@@ -3554,7 +3627,7 @@ jobs:
                               rec = null
                               listen(700)
                           }
-                          else -> listen(80) // sin voz o sin coincidencia: vuelve a escuchar enseguida
+                          else -> listen(0) // sin voz o sin coincidencia: vuelve a escuchar enseguida
                       }
                   }
 
@@ -3738,6 +3811,24 @@ jobs:
                   return -1
               }
 
+              private var ackCount = 0
+              private var stopCmd = false
+
+              /** Si la música estaba sonando por Cerberus y el micrófono la pausó, la reanuda al terminar. */
+              private fun resumeMusicIfNeeded() {
+                  if (!CerberusApps.hold || stopCmd) return
+                  if (!Cfg.prefs(this).getBoolean("wake_music", false)) return
+                  io.execute {
+                      try {
+                          Thread.sleep(700)
+                          if (CerberusApps.musicActive(this)) return@execute
+                          val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                          am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+                          am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+                      } catch (e: Exception) { }
+                  }
+              }
+
               private fun handleList(list: List<String>?) {
                   if (list.isNullOrEmpty()) { listen(); return }
                   val now = System.currentTimeMillis()
@@ -3747,9 +3838,10 @@ jobs:
                       if (e >= 0) {
                           val cmd = low.substring(e).trim(' ', ',', '.', ':', '¿', '?', '!')
                           if (cmd.isEmpty()) {
-                              awakeUntil = now + 10000
-                              Bus.emit("listening", "Dígame, señor…")
-                              listen()
+                              awakeUntil = now + 15000
+                              ackCount++
+                              val acks = listOf("Sí, señor.", "Estoy escuchando.", "Dígame.", "Aquí estoy, señor.", "Lo escucho.")
+                              say(acks[ackCount % acks.size])
                           } else {
                               execute(cmd)
                           }
@@ -3761,10 +3853,17 @@ jobs:
 
               private fun execute(cmd0: String) {
                   val cmd = CerberusMemory.fix(this, cmd0)
+                  stopCmd = Regex("(?i)\\b(pausa|pausar|deten|detener|para |parar|apaga|silencio|stop|quita)").containsMatchIn(Actions.norm(cmd))
                   awakeUntil = 0L
                   Bus.emit("thinking", cmd)
+                  updateNotif("💭 Pensando…")
                   io.execute {
-                      val ans = CerberusPersonality.sparse(actions.tryHandle(cmd) ?: brain.ask(cmd))
+                      val ans = try {
+                          CerberusPersonality.sparse(actions.tryHandle(cmd) ?: brain.ask(cmd))
+                      } catch (e: Throwable) {
+                          CerberusCrash.install(this)
+                          "Tuve un error interno, señor: " + (e.message ?: e.javaClass.simpleName).take(120)
+                      }
                       main.post { say(ans) }
                   }
               }
@@ -4345,6 +4444,7 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  CerberusCrash.install(this)
                   window.statusBarColor = Neon.BG
                   window.navigationBarColor = Neon.BG
                   mode = intent.getStringExtra("mode") ?: "chat"
@@ -4942,6 +5042,7 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  CerberusCrash.install(this)
                   window.statusBarColor = Neon.BG
                   window.navigationBarColor = Neon.BG
 
@@ -6841,6 +6942,8 @@ jobs:
                   sb.append(ok(Settings.canDrawOverlays(this))).append("Mostrar sobre otras apps (necesario para la cámara por voz)\n")
                   sb.append(ok(checkSelfPermission(Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)).append("Permiso de cámara\n")
                   sb.append("Cámara, última prueba: etapa «").append(CerberusCam.stage.ifEmpty { "sin intentos" }).append("» ").append(CerberusCam.error).append("\n")
+                  val crash = CerberusCrash.last(this)
+                  if (crash.isNotEmpty()) sb.append("✘ ÚLTIMO CIERRE INESPERADO:\n").append(crash).append("\n")
                   sb.append(ok(CerberusCalendar.hasPerm(this))).append("Permiso de calendario\n")
                   if (CerberusApps.lastLog.isNotEmpty()) sb.append("Última música: ").append(CerberusApps.lastLog).append("\n")
                   sb.append(ok(n > 0)).append("Contactos con WhatsApp sincronizados: ").append(n)
@@ -7513,10 +7616,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.16.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.19.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12.16
-          path: dist/Cerberus-v12.16.apk
+          name: Cerberus-v12.19
+          path: dist/Cerberus-v12.19.apk
