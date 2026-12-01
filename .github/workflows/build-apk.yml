@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1213
-                  versionName '12.13'
+                  versionCode 1216
+                  versionName '12.16'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -90,6 +90,7 @@ jobs:
               <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
               <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
               <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
               <uses-permission android:name="android.permission.READ_CALENDAR" />
               <uses-permission android:name="android.permission.WRITE_CALENDAR" />
 
@@ -132,6 +133,11 @@ jobs:
                   <activity
                       android:name=".HistoryActivity"
                       android:exported="false" />
+
+                  <activity
+                      android:name=".CerberusEyeActivity"
+                      android:exported="false"
+                      android:screenOrientation="portrait" />
 
                   <activity
                       android:name=".CerberusCamActivity"
@@ -359,8 +365,14 @@ jobs:
                       return call(it.groupValues[3])
                   }
 
+                  Regex("(vision guiada|cerberus eye|ojo de cerberus|camara en vivo|vision en vivo|abre.*vision)").find(t)?.let {
+                      CerberusEyeActivity.open(ctx)
+                      return "Abriendo Cerberus Eye. Apunte la cámara y pregúnteme qué veo."
+                  }
                   Regex("^(abre|abrir|abra|inicia|lanza|ejecuta) (.+)$").find(t)?.let {
                       val name = it.groupValues[2].replace(Regex("^(la |el |mi |app |aplicacion |de )+"), "")
+                      // si pide algo más que abrir ("abre youtube y reproduce…"), lo resuelve la IA con sus herramientas
+                      if (Regex(" y |^y | e |reproduc|\\bpon\\b|ponme|busca|escribe|llama|manda|envia|toma|foto").containsMatchIn(name)) return null
                       return openApp(name)
                   }
 
@@ -403,17 +415,32 @@ jobs:
                   }
               }
 
-              fun openApp(name: String): String {
+              @Volatile private var lastOpenPkg = ""
+              @Volatile private var lastOpenAt = 0L
+
+              fun openApp(name: String, forAi: Boolean = false): String {
                   val pm = ctx.packageManager
-                  val li = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                  val apps = pm.queryIntentActivities(li, 0)
-                  val q = norm(name)
-                  val match = apps.firstOrNull { norm(it.loadLabel(pm).toString()) == q }
-                      ?: apps.firstOrNull { norm(it.loadLabel(pm).toString()).contains(q) }
-                      ?: return "No encuentro la aplicación $name, señor."
-                  val pkg = match.activityInfo.packageName
+                  val pkg = CerberusApps.findPkg(ctx, name) ?: return "No encuentro la aplicación $name, señor."
                   val intent = pm.getLaunchIntentForPackage(pkg) ?: return "No pude abrir $name, señor."
-                  return launch(intent, "Abriendo $name, señor.")
+                  val label = try { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } catch (e: Exception) { name }
+                  val low = (pkg + " " + label).lowercase()
+                  val music = listOf("spotify", "youtube", "music", "musica", "player", "reproductor", "deezer", "audio", "radio", "podcast").any { low.contains(it) }
+                  val ask = if (music) " ¿Qué quiere escuchar o hacer en $label?" else " ¿Qué desea hacer en $label?"
+                  val now = System.currentTimeMillis()
+                  if (forAi && pkg == lastOpenPkg && now - lastOpenAt < 10000) {
+                      return "LISTO. $label ya fue abierta hace un momento y debe estar en primer plano. NO la abras de nuevo ni pulses Atrás/Inicio." + ask
+                  }
+                  val r = launch(intent, "Abriendo $label, señor.")
+                  if (!r.startsWith("Abriendo")) return r
+                  lastOpenPkg = pkg
+                  lastOpenAt = now
+                  // espera a que realmente esté en primer plano, para que nadie la reabra o cierre por impaciencia
+                  val acc = CerberusAccess.inst
+                  if (acc != null) {
+                      var t = 0
+                      while (t < 5000 && !acc.foregroundPackage().equals(pkg, true)) { Thread.sleep(300); t += 300 }
+                  }
+                  return if (forAi) "LISTO. $label está abierta y en primer plano. NO la abras otra vez ni pulses nada más." + ask else r + ask
               }
 
               fun torch(on: Boolean): String {
@@ -858,6 +885,7 @@ jobs:
                   "herramienta falló o no pudiste verificar algo, cuéntalo tal cual. Si no estás seguro de qué hay en pantalla, " +
                   "usa read_screen (o look_screen) y decide con lo que ves, no adivines dónde tocar. " +
                   "Cuando pongas música dile al señor exactamente qué artista y título entendiste; si la herramienta avisa de que lo que suena NO coincide, díselo sin inventar. " +
+                  "Si el resultado de open_app dice LISTO, la app ya está abierta: no vuelvas a abrirla ni pulses Atrás/Inicio. Para ver con la cámara en vivo o \"visión guiada\" usa open_eye. ABRIR APPS: si el señor solo te pide abrir una aplicación (por ejemplo \"abre YouTube\"), ábrela y pregúntale qué quiere escuchar o hacer en ella; no sigas actuando hasta que responda. Solo si te dice qué hacer (\"reproduce X en YouTube\", \"pon X en Spotify\", \"pon X en el reproductor\") usa play_media directamente, con app = spotify, youtube, el nombre de la app, o \"reproductor\" para el reproductor predeterminado. Si pide qué ves con la cámara, usa camera_see de inmediato. " +
                   "CONTROL DEL MÓVIL (método): 1) mira la pantalla (read_screen, o look_screen si no hay texto), 2) haz UNA acción, 3) comprueba el resultado en 'Pantalla ahora' antes de seguir. Para buscar algo, abre la búsqueda, escribe y elige el resultado que coincide por nombre. Si no está visible, desliza (swipe) y vuelve a mirar. No repitas la misma acción más de dos veces: cambia de estrategia o dile al señor qué falla. Nunca digas que terminaste algo que no verificaste. " +
                   "IDEAS PROACTIVAS: cuando converses sobre cualquier tema, aporta ideas propias: sugiere 1 a 3 ideas, ángulos, mejoras, alternativas o próximos pasos creativos y útiles relacionados con lo que se habla, sin esperar a que te las pidan. Hazlas concretas y originales, no obvias; si el señor pide una acción rápida (abrir algo, llamar, poner música), ejecútala primero y sugiere solo si aporta de verdad. Si te pide ideas, da más y de variados tipos. " +
                   "PERSONALIDAD (muy marcada): eres intelectual, culto y agudo, con humor sarcástico, ingenioso y seco, y muy expresivo. " +
@@ -1161,6 +1189,36 @@ jobs:
 
               companion object {
                   @Volatile var inst: CerberusAccess? = null
+
+                  fun hasSecure(ctx: android.content.Context): Boolean =
+                      ctx.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+                  /**
+                   * Reactiva la accesibilidad por sí sola. Solo funciona si se concedió una vez el permiso especial
+                   * WRITE_SECURE_SETTINGS (comando adb). Sin él, Android no permite que una app se active sola.
+                   */
+                  fun ensureEnabled(ctx: android.content.Context): Boolean {
+                      if (inst != null) return true
+                      if (!hasSecure(ctx)) return false
+                      return try {
+                          val cn = android.content.ComponentName(ctx, CerberusAccess::class.java).flattenToString()
+                          val cr = ctx.contentResolver
+                          val cur = android.provider.Settings.Secure.getString(cr, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+                          val others = cur.split(":").filter { it.isNotEmpty() && it != cn }
+                          // se quita y se vuelve a poner para forzar a Android a reiniciar el servicio
+                          android.provider.Settings.Secure.putString(cr, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, others.joinToString(":"))
+                          Thread.sleep(400)
+                          android.provider.Settings.Secure.putString(cr, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, (others + cn).joinToString(":"))
+                          android.provider.Settings.Secure.putInt(cr, android.provider.Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+                          for (i in 0 until 8) {
+                              if (inst != null) break
+                              Thread.sleep(400)
+                          }
+                          inst != null
+                      } catch (e: Exception) {
+                          false
+                      }
+                  }
               }
 
               override fun onServiceConnected() {
@@ -1297,12 +1355,26 @@ jobs:
                   return nq.isNotEmpty() && all.any { label(it).contains(nq) }
               }
 
+              private fun dispatchAndWait(g: GestureDescription, ms: Long): Boolean {
+                  val done = CountDownLatch(1)
+                  var ok = false
+                  val cb = object : AccessibilityService.GestureResultCallback() {
+                      override fun onCompleted(gd: GestureDescription?) { ok = true; done.countDown() }
+                      override fun onCancelled(gd: GestureDescription?) { done.countDown() }
+                  }
+                  if (!dispatchGesture(g, cb, null)) return false
+                  if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return true
+                  done.await(ms + 1500L, TimeUnit.MILLISECONDS)
+                  return ok
+              }
+
               fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long): Boolean {
                   val path = Path()
                   path.moveTo(x1, y1)
                   path.lineTo(x2, y2)
-                  val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, ms.coerceIn(80L, 3000L))).build()
-                  return dispatchGesture(g, null, null)
+                  val dur = ms.coerceIn(80L, 3000L)
+                  val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, dur)).build()
+                  return dispatchAndWait(g, dur)
               }
 
               fun swipeDir(dir: String): Boolean {
@@ -1322,7 +1394,7 @@ jobs:
                   val path = Path()
                   path.moveTo(x, y)
                   val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, 900L)).build()
-                  return dispatchGesture(g, null, null)
+                  return dispatchAndWait(g, 1500L)
               }
 
               fun clickId(id: String): Boolean {
@@ -1504,6 +1576,30 @@ jobs:
                       " Díselo al señor sin afirmar que es lo que pidió."
               }
 
+              private val playerWords = setOf("reproductor", "reproductor de musica", "reproductor musical", "reproductor de audio", "musica", "player", "mi reproductor", "reproductor de musica del telefono")
+
+              /** Paquete de una app por su nombre; "reproductor" o "música" apunta al reproductor predeterminado. */
+              fun findPkg(ctx: Context, name: String): String? {
+                  val pm = ctx.packageManager
+                  val q = Actions.norm(name).replace(Regex("^(el |la |mi |app |aplicacion |de )+"), "").trim()
+                  val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                  if (q.isEmpty() || q in playerWords) {
+                      try {
+                          val sel = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)
+                          val pk = pm.resolveActivity(sel, 0)?.activityInfo?.packageName
+                          if (pk != null && pk != "android") return pk
+                      } catch (e: Exception) { }
+                      val m = apps.firstOrNull { val l = Actions.norm(it.loadLabel(pm).toString()); l.contains("music") || l.contains("musica") || l.contains("reproductor") || l.contains("player") }
+                      return m?.activityInfo?.packageName
+                  }
+                  val exact = apps.firstOrNull { Actions.norm(it.loadLabel(pm).toString()) == q }
+                  if (exact != null) return exact.activityInfo.packageName
+                  val part = apps.firstOrNull { Actions.norm(it.loadLabel(pm).toString()).contains(q) }
+                  if (part != null) return part.activityInfo.packageName
+                  val rev = apps.firstOrNull { val l = Actions.norm(it.loadLabel(pm).toString()); l.length >= 4 && q.contains(l) }
+                  return rev?.activityInfo?.packageName
+              }
+
               private val stopWords = setOf("de", "la", "el", "los", "las", "y", "en", "un", "una", "del", "musica", "cancion", "video", "videos",
                   "tema", "reproduce", "ponme", "pon", "quiero", "escuchar", "oficial", "con", "al", "por")
 
@@ -1540,7 +1636,8 @@ jobs:
                   try {
                       if (a.contains("spotify")) {
                           if (!has(ctx, "com.spotify.music")) return "Spotify no está instalado en este teléfono."
-                          val acc = CerberusAccess.inst
+                          val acc = CerberusAccess.inst ?: (if (CerberusAccess.ensureEnabled(ctx)) CerberusAccess.inst else null)
+                          if (acc == null) return "NO REPRODUJE NADA: necesito la accesibilidad para buscar al artista y elegir el correcto, y está desactivada. Dile al señor que la active en Ajustes (botón 4); si no, sonaría algo equivocado."
                           // 1) primero busca el nombre en Spotify (búsqueda visible)
                           val i = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + Uri.encode(searchText)))
                           i.setPackage("com.spotify.music")
@@ -1599,10 +1696,31 @@ jobs:
                           }
                           return "Toqué \"" + picked + "\" en YouTube pero no oigo audio todavía. Mira la pantalla UNA vez con read_screen."
                       }
+                      // cualquier otro reproductor instalado (o "el reproductor" predeterminado)
+                      val pkg = findPkg(ctx, app) ?: return "No encuentro un reproductor llamado \"" + app + "\" en este teléfono."
+                      val d = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+                      d.setPackage(pkg)
+                      d.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, if (artist.isNotBlank() && title.isBlank()) "vnd.android.cursor.item/artist" else "vnd.android.cursor.item/*")
+                      if (artist.isNotBlank()) d.putExtra(MediaStore.EXTRA_MEDIA_ARTIST, artist.trim())
+                      if (title.isNotBlank()) d.putExtra(MediaStore.EXTRA_MEDIA_TITLE, title.trim())
+                      d.putExtra(SearchManager.QUERY, searchText)
+                      d.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      try {
+                          ctx.startActivity(d)
+                      } catch (e: Exception) {
+                          val li = ctx.packageManager.getLaunchIntentForPackage(pkg)
+                          if (li != null) { li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); ctx.startActivity(li) }
+                          return "Abrí la app ($pkg) pero no admite búsqueda directa. Usa read_screen, la lupa de búsqueda (tap_text/tap_xy), type_text y elige el resultado que coincida con \"" + searchText + "\"."
+                      }
+                      if (waitPlaying(ctx, 12000)) {
+                          hold = true
+                          holdAt = System.currentTimeMillis()
+                          return DONE + "El reproductor ($pkg) suena." + verify(toks) + " No pulses nada más."
+                      }
+                      return "Abrí el reproductor ($pkg) con la búsqueda \"" + searchText + "\" pero no oigo audio. Mira la pantalla UNA vez con read_screen."
                   } catch (e: Exception) {
                       return "No pude abrir esa aplicación: " + (e.message ?: "error")
                   }
-                  return "Para esa app usa open_app y las herramientas de pantalla (read_screen, tap_text, type_text)."
               }
 
               fun openCamera(ctx: Context): String = try {
@@ -1621,6 +1739,9 @@ jobs:
 
               fun seeCamera(ctx: Context, question: String, front: Boolean): String {
                   val q = question.ifBlank { "Describe detalladamente lo que ves." }
+                  val eyeFrame = CerberusEyeActivity.frameB64()
+                  if (eyeFrame != null) return Brain(ctx).vision(eyeFrame, q)
+                  if (CerberusAccess.inst == null) CerberusAccess.ensureEnabled(ctx)
                   val accNow = CerberusAccess.inst
                   if (accNow != null && accNow.foregroundPackage().lowercase().contains("camera")) {
                       // la app de cámara está abierta y ocupa la cámara: se mira lo que muestra su vista previa
@@ -2216,6 +2337,341 @@ jobs:
                   val up = SystemClock.elapsedRealtime() / 1000L
                   sb.append("Encendido desde hace ").append(up / 3600L).append(" h ").append((up % 3600L) / 60L).append(" min.")
                   return sb.toString()
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusEyeActivity.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ActivityInfo
+          import android.content.pm.PackageManager
+          import android.graphics.Bitmap
+          import android.graphics.SurfaceTexture
+          import android.hardware.camera2.CameraCaptureSession
+          import android.hardware.camera2.CameraCharacteristics
+          import android.hardware.camera2.CameraDevice
+          import android.hardware.camera2.CameraManager
+          import android.hardware.camera2.CaptureRequest
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.speech.RecognitionListener
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
+          import android.speech.tts.TextToSpeech
+          import android.util.Base64
+          import android.util.Size
+          import android.view.Gravity
+          import android.view.Surface
+          import android.view.TextureView
+          import android.view.View
+          import android.view.ViewGroup
+          import android.widget.Button
+          import android.widget.FrameLayout
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import java.io.ByteArrayOutputStream
+          import java.util.Locale
+
+          /** Cerberus Eye: cámara a la vista; analiza lo que ve con visión (Gemini u otro proveedor configurado) y lo cuenta en voz alta. */
+          class CerberusEyeActivity : Activity() {
+              companion object {
+                  @Volatile var active = false
+                  @Volatile var current: CerberusEyeActivity? = null
+
+                  /** Fotograma actual de la vista previa (para camera_see mientras Eye está abierto). */
+                  fun frameB64(): String? = try { current?.grab() } catch (e: Exception) { null }
+
+                  fun open(ctx: Context) {
+                      val i = Intent(ctx, CerberusEyeActivity::class.java)
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      ctx.startActivity(i)
+                  }
+              }
+
+              private val main = Handler(Looper.getMainLooper())
+              private lateinit var tv: TextureView
+              private lateinit var out: TextView
+              private lateinit var status: TextView
+              private lateinit var liveBtn: Button
+              private var cam: CameraDevice? = null
+              private var session: CameraCaptureSession? = null
+              private var front = false
+              private var live = false
+              private var busy = false
+              private var lastDesc = ""
+              private var tts: TextToSpeech? = null
+              private var ttsReady = false
+              private var rec: SpeechRecognizer? = null
+              private var previewSize = Size(1280, 960)
+              private var gen = 0
+
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setBackgroundColor(Neon.BG)
+                  root.setPadding(dp(10), dp(28), dp(10), dp(10))
+
+                  val title = TextView(this)
+                  title.text = "CERBERUS EYE"
+                  title.setTextColor(Neon.CYAN)
+                  title.textSize = 16f
+                  title.gravity = Gravity.CENTER
+                  root.addView(title)
+
+                  tv = TextureView(this)
+                  val box = FrameLayout(this)
+                  box.background = ChamferBg(Neon.PANEL, Neon.CYAN, dp(10).toFloat(), dp(1).toFloat())
+                  box.setPadding(dp(3), dp(3), dp(3), dp(3))
+                  box.addView(tv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                  root.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.5f))
+
+                  status = TextView(this)
+                  status.setTextColor(Neon.DIM)
+                  status.textSize = 12f
+                  status.text = "Las imágenes se envían al servicio de IA que usted configuró (Gemini/otro) solo cuando analiza; no se guardan."
+                  root.addView(status)
+
+                  val sv = ScrollView(this)
+                  out = TextView(this)
+                  out.setTextColor(Neon.TEXT)
+                  out.textSize = 15f
+                  out.setPadding(dp(6), dp(6), dp(6), dp(6))
+                  out.text = "Apunte la cámara y pulse «¿Qué ves?» o «Preguntar»."
+                  sv.addView(out)
+                  root.addView(sv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+                  fun btn(t: String, f: () -> Unit): Button {
+                      val bt = Button(this)
+                      bt.text = t
+                      bt.isAllCaps = false
+                      bt.setTextColor(Neon.TEXT)
+                      bt.background = ChamferBg(Neon.PANEL, Neon.CYAN, dp(8).toFloat(), dp(1).toFloat())
+                      bt.setOnClickListener { f() }
+                      return bt
+                  }
+                  val row1 = LinearLayout(this)
+                  val row2 = LinearLayout(this)
+                  val lp = LinearLayout.LayoutParams(0, dp(48), 1f)
+                  lp.setMargins(dp(3), dp(3), dp(3), dp(3))
+                  row1.addView(btn("👁 ¿Qué ves?") { analyze("Describe con detalle lo que ves.") }, lp)
+                  row1.addView(btn("📖 Leer texto") { analyze("Lee en voz alta todo el texto visible, tal cual está escrito.") }, lp)
+                  row1.addView(btn("🎤 Preguntar") { askByVoice() }, lp)
+                  liveBtn = btn("▶ Continuo") { toggleLive() }
+                  row2.addView(liveBtn, lp)
+                  row2.addView(btn("🔄 Cámara") { front = !front; restartCamera() }, lp)
+                  row2.addView(btn("⏹ Callar") { tts?.stop() }, lp)
+                  row2.addView(btn("✖ Cerrar") { finish() }, lp)
+                  root.addView(row1)
+                  root.addView(row2)
+                  setContentView(root)
+
+                  tts = TextToSpeech(this) { st ->
+                      if (st == TextToSpeech.SUCCESS) {
+                          ttsReady = true
+                          tts?.language = Locale("es", "ES")
+                          tts?.setPitch(0.8f)
+                      }
+                  }
+                  tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                      override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, h: Int) { startCamera() }
+                      override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) {}
+                      override fun onSurfaceTextureDestroyed(s: SurfaceTexture): Boolean = true
+                      override fun onSurfaceTextureUpdated(s: SurfaceTexture) {}
+                  }
+              }
+
+              override fun onStart() {
+                  super.onStart()
+                  active = true
+                  current = this
+                  startService(Intent(this, CerberusService::class.java).setAction("EYE_ON"))
+                  if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO), 7)
+                  }
+              }
+
+              override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
+                  if (rc == 7 && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED && tv.isAvailable) startCamera()
+                  else if (rc == 7) out.text = "Sin permiso de cámara no puedo ver, señor. Concédalo en Ajustes > Revisar estado."
+              }
+
+              private fun startCamera() {
+                  if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+                  val my = ++gen
+                  try {
+                      val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                      val id = cm.cameraIdList.firstOrNull {
+                          val f = cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING)
+                          f == (if (front) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK)
+                      } ?: cm.cameraIdList.first()
+                      val map = cm.getCameraCharacteristics(id).get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                      val sizes = map?.getOutputSizes(SurfaceTexture::class.java)
+                      val pick = sizes?.filter { it.width <= 1280 && it.width * 3 == it.height * 4 }?.maxByOrNull { it.width * it.height }
+                          ?: sizes?.filter { it.width <= 1280 }?.maxByOrNull { it.width * it.height }
+                      if (pick != null) previewSize = pick
+                      // en vertical, el sensor es horizontal: la vista se ajusta con la proporción girada
+                      val vw = tv.width
+                      val vh = (vw.toFloat() * previewSize.width / previewSize.height).toInt()
+                      val box = tv.parent as View
+                      if (vh > 0 && vh < box.height) tv.layoutParams = FrameLayout.LayoutParams(vw, vh, Gravity.CENTER)
+                      cm.openCamera(id, object : CameraDevice.StateCallback() {
+                          override fun onOpened(c: CameraDevice) {
+                              if (my != gen || isFinishing) { c.close(); return }
+                              cam = c
+                              try {
+                                  val st = tv.surfaceTexture ?: return
+                                  st.setDefaultBufferSize(previewSize.width, previewSize.height)
+                                  val surf = Surface(st)
+                                  val rq = c.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+                                  rq.addTarget(surf)
+                                  rq.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                                  @Suppress("DEPRECATION")
+                                  c.createCaptureSession(listOf(surf), object : CameraCaptureSession.StateCallback() {
+                                      override fun onConfigured(s: CameraCaptureSession) {
+                                          if (my != gen) { s.close(); return }
+                                          session = s
+                                          try { s.setRepeatingRequest(rq.build(), null, null) } catch (e: Exception) { out.text = "Error en la vista previa: " + e.message }
+                                      }
+                                      override fun onConfigureFailed(s: CameraCaptureSession) { out.text = "No se pudo configurar la cámara." }
+                                  }, null)
+                              } catch (e: Exception) { out.text = "Error al iniciar la cámara: " + e.message }
+                          }
+                          override fun onDisconnected(c: CameraDevice) { c.close() }
+                          override fun onError(c: CameraDevice, e: Int) { c.close(); out.text = "La cámara devolvió el error $e (¿la usa otra app?)." }
+                      }, null)
+                  } catch (e: Exception) {
+                      out.text = "No pude abrir la cámara: " + (e.message ?: "error")
+                  }
+              }
+
+              private fun closeCamera() {
+                  gen++
+                  try { session?.close() } catch (e: Exception) { }
+                  try { cam?.close() } catch (e: Exception) { }
+                  session = null
+                  cam = null
+              }
+
+              private fun restartCamera() {
+                  closeCamera()
+                  if (tv.isAvailable) startCamera()
+              }
+
+              /** JPEG en base64 del fotograma actual (máx. 1024 px de lado). */
+              fun grab(): String? {
+                  if (!tv.isAvailable) return null
+                  val bm = tv.getBitmap(tv.width.coerceAtLeast(1) / 2, tv.height.coerceAtLeast(1) / 2) ?: return null
+                  val big = if (bm.width > 1024 || bm.height > 1024) {
+                      val sc = 1024f / maxOf(bm.width, bm.height)
+                      Bitmap.createScaledBitmap(bm, (bm.width * sc).toInt(), (bm.height * sc).toInt(), true)
+                  } else bm
+                  val bo = ByteArrayOutputStream()
+                  big.compress(Bitmap.CompressFormat.JPEG, 85, bo)
+                  return Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP)
+              }
+
+              private fun speak(t: String) {
+                  if (!ttsReady || t.isBlank()) return
+                  tts?.speak(t.take(1800), TextToSpeech.QUEUE_FLUSH, null, "eye")
+              }
+
+              private fun analyze(q: String, silentIfSame: Boolean = false) {
+                  if (busy) return
+                  val img = grab()
+                  if (img == null) { out.text = "Todavía no hay imagen de la cámara."; return }
+                  busy = true
+                  status.text = "Analizando…"
+                  Thread {
+                      val ans = try { Brain(this).vision(img, q) } catch (e: Exception) { "Error: " + (e.message ?: "sin detalle") }
+                      main.post {
+                          busy = false
+                          status.text = if (live) "Modo continuo activo." else "Listo."
+                          val low = ans.lowercase()
+                          if (silentIfSame && (low.contains("sin cambios") || ans.trim().isEmpty())) return@post
+                          lastDesc = ans
+                          out.text = ans
+                          speak(ans)
+                      }
+                  }.start()
+              }
+
+              private fun toggleLive() {
+                  live = !live
+                  liveBtn.text = if (live) "⏸ Detener" else "▶ Continuo"
+                  status.text = if (live) "Modo continuo activo." else "Listo."
+                  if (live) loopLive()
+              }
+
+              private fun loopLive() {
+                  if (!live || isFinishing) return
+                  val tail = if (lastDesc.isBlank()) "Describe brevemente lo que ves."
+                      else "Antes viste: \"" + lastDesc.take(300) + "\". Di en una o dos frases solo lo que haya cambiado o aparecido; si no hay cambios relevantes responde exactamente: sin cambios."
+                  if (!busy && tts?.isSpeaking != true) analyze(tail, true)
+                  main.postDelayed({ loopLive() }, 7000)
+              }
+
+              private fun askByVoice() {
+                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 8); return
+                  }
+                  if (!SpeechRecognizer.isRecognitionAvailable(this)) { out.text = "Reconocimiento de voz no disponible."; return }
+                  tts?.stop()
+                  try { rec?.destroy() } catch (e: Exception) { }
+                  val r = SpeechRecognizer.createSpeechRecognizer(this)
+                  rec = r
+                  r.setRecognitionListener(object : RecognitionListener {
+                      override fun onReadyForSpeech(p: Bundle?) { status.text = "Escuchando su pregunta…" }
+                      override fun onBeginningOfSpeech() {}
+                      override fun onRmsChanged(v: Float) {}
+                      override fun onBufferReceived(b: ByteArray?) {}
+                      override fun onEndOfSpeech() {}
+                      override fun onError(e: Int) { status.text = "No le escuché. Pulse Preguntar otra vez." }
+                      override fun onPartialResults(p: Bundle?) {}
+                      override fun onEvent(t: Int, p: Bundle?) {}
+                      override fun onResults(res: Bundle?) {
+                          val q = res?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+                          if (q.isBlank()) { status.text = "No le escuché."; return }
+                          out.text = "Pregunta: $q"
+                          analyze(q)
+                      }
+                  })
+                  val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-ES")
+                  r.startListening(i)
+              }
+
+              override fun onStop() {
+                  live = false
+                  closeCamera()
+                  super.onStop()
+              }
+
+              override fun onDestroy() {
+                  active = false
+                  if (current === this) current = null
+                  main.removeCallbacksAndMessages(null)
+                  try { rec?.destroy() } catch (e: Exception) { }
+                  tts?.stop()
+                  tts?.shutdown()
+                  startService(Intent(this, CerberusService::class.java).setAction("MIC_REFRESH"))
+                  super.onDestroy()
+              }
+
+              override fun onRestart() {
+                  super.onRestart()
+                  if (tv.isAvailable) startCamera()
               }
           }
           CERBEOF
@@ -2837,6 +3293,7 @@ jobs:
                   actions = Actions(this)
                   brain = Brain(this)
                   startAsForeground()
+                  startWatchdog()
                   tts = TextToSpeech(this, this)
                   val f = IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED)
                   if (Build.VERSION.SDK_INT >= 33) registerReceiver(phoneRx, f, Context.RECEIVER_EXPORTED)
@@ -2851,6 +3308,21 @@ jobs:
                   if (intent?.action == "ASK_TEXT") {
                       val q = intent.getStringExtra("text") ?: ""
                       if (q.isNotBlank()) main.post { execute(q) }
+                  }
+                  if (intent?.action == "EYE_ON") {
+                      main.post {
+                          try { rec?.cancel() } catch (e: Exception) { }
+                          listening = false
+                      }
+                  }
+                  if (intent?.action == "MIC_REFRESH") {
+                      main.post {
+                          if (!Cfg.prefs(this).getBoolean("mic_on", true)) {
+                              try { rec?.cancel() } catch (e: Exception) { }
+                              listening = false
+                              Bus.emit("idle", "Micrófono apagado. Toque el cerebro o el orbe para hablarme, o escríbame.")
+                          } else listen()
+                      }
                   }
                   if (intent?.action == "WAKE") {
                       main.post {
@@ -2982,7 +3454,19 @@ jobs:
 
               private fun startNow() {
                   if (stopped || speaking || listening) return
-                  if (CerberusApps.hold) {
+                  if (CerberusEyeActivity.active) {
+                      main.postDelayed({ startNow() }, 2500)
+                      return
+                  }
+                  if (!Cfg.prefs(this).getBoolean("mic_on", true) && System.currentTimeMillis() > forceListenUntil) {
+                      if (!holdPolling) {
+                          holdPolling = true
+                          Bus.emit("idle", "Micrófono apagado. Toque el cerebro o el orbe para hablarme.")
+                          main.postDelayed({ holdPolling = false; startNow() }, 4000)
+                      }
+                      return
+                  }
+                  if (CerberusApps.hold && !Cfg.prefs(this).getBoolean("wake_music", false)) {
                       if (!CerberusApps.musicActive(this) && System.currentTimeMillis() - CerberusApps.holdAt > 30000L) {
                           CerberusApps.hold = false
                       } else if (System.currentTimeMillis() > forceListenUntil) {
@@ -3118,6 +3602,23 @@ jobs:
               }
 
               @Volatile private var monitoring = false
+
+              /** Cada 30 s comprueba que la accesibilidad siga encendida y, si puede, la reactiva. */
+              private fun startWatchdog() {
+                  val r = object : Runnable {
+                      override fun run() {
+                          if (stopped) return
+                          if (CerberusAccess.inst == null) {
+                              Thread {
+                                  if (!CerberusAccess.ensureEnabled(this@CerberusService) && !speaking && !listening)
+                                      Bus.emit("idle", "La accesibilidad está apagada: actívela en Ajustes (botón 4).")
+                              }.start()
+                          }
+                          main.postDelayed(this, 30000)
+                      }
+                  }
+                  main.postDelayed(r, 5000)
+              }
 
               /** Vigila el micrófono (con cancelación de eco) mientras Cerberus habla; si lo interrumpen, calla y escucha. */
               private fun startMonitor() {
@@ -4485,6 +4986,18 @@ jobs:
                   online.textSize = 10f
                   online.gravity = Gravity.CENTER
                   online.minWidth = dp(48)
+                  val micBtn = TextView(this)
+                  micBtn.textSize = 20f
+                  micBtn.gravity = Gravity.CENTER
+                  fun micShow() { micBtn.text = if (Cfg.prefs(this).getBoolean("mic_on", true)) "🎤" else "🔇" }
+                  micShow()
+                  micBtn.setOnClickListener {
+                      val on = !Cfg.prefs(this).getBoolean("mic_on", true)
+                      Cfg.prefs(this).edit().putBoolean("mic_on", on).apply()
+                      micShow()
+                      if (Bus.running) startService(Intent(this, CerberusService::class.java).setAction("MIC_REFRESH"))
+                  }
+                  top.addView(micBtn, LinearLayout.LayoutParams(dp(48), dp(48)))
                   top.addView(online, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)))
                   root.addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
@@ -6168,6 +6681,36 @@ jobs:
                       CerberusMemory.clear(this)
                       testOut.text = "Lecciones borradas, señor. Los datos sobre usted se borran desde el Historial."
                   })
+                  col.addView(label("CERBERUS EYE (VISIÓN)"))
+                  col.addView(styled("Abrir Cerberus Eye (cámara a la vista)") { CerberusEyeActivity.open(this) })
+                  col.addView(label("MICRÓFONO"))
+                  val wakeSw = android.widget.Switch(this)
+                  wakeSw.text = "Escuchar \"Cerberus\" mientras suena música (Android puede pausar la música al escuchar)"
+                  wakeSw.setTextColor(0xFFB8CCDA.toInt())
+                  wakeSw.isChecked = Cfg.prefs(this).getBoolean("wake_music", false)
+                  wakeSw.setOnCheckedChangeListener { _, on -> Cfg.prefs(this).edit().putBoolean("wake_music", on).apply() }
+                  col.addView(wakeSw)
+                  val micSw = android.widget.Switch(this)
+                  micSw.text = "Micrófono encendido (también el botón 🎤 de la pantalla principal)"
+                  micSw.setTextColor(0xFFB8CCDA.toInt())
+                  micSw.isChecked = Cfg.prefs(this).getBoolean("mic_on", true)
+                  micSw.setOnCheckedChangeListener { _, on -> Cfg.prefs(this).edit().putBoolean("mic_on", on).apply() }
+                  col.addView(micSw)
+                  col.addView(label("ACCESIBILIDAD ESTABLE"))
+                  val cmd = "adb shell pm grant com.carlosart.cerberus android.permission.WRITE_SECURE_SETTINGS"
+                  val accInfo = TextView(this)
+                  accInfo.setTextColor(0xFFB8CCDA.toInt())
+                  accInfo.textSize = 13f
+                  accInfo.text = (if (CerberusAccess.hasSecure(this)) "✔ Permiso concedido: Cerberus se reactiva solo si Android apaga la accesibilidad.\n\n"
+                      else "✘ Permiso no concedido. Android apaga la accesibilidad cada vez que se instala un APK nuevo (o por ahorro de batería) y sin este permiso Cerberus no puede volver a encenderla.\n\n") +
+                      "Concédalo UNA vez (PC con depuración USB o depuración inalámbrica con LADB/Shizuku en el propio móvil):\n" + cmd +
+                      "\n\nSi Android 13+ la bloquea: Ajustes > Apps > Cerberus > ⋮ > Permitir ajustes restringidos. Y quite a Cerberus de la optimización de batería."
+                  col.addView(accInfo)
+                  col.addView(styled("Copiar el comando adb") {
+                      val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                      cm.setPrimaryClip(android.content.ClipData.newPlainText("adb", cmd))
+                      testOut.text = "Comando copiado."
+                  })
                   col.addView(label("PANTALLA FLOTANTE"))
                   val orbSw = android.widget.Switch(this)
                   orbSw.text = "Orbe flotante pequeño (tóquelo para hablarle desde cualquier app)"
@@ -6520,6 +7063,7 @@ jobs:
                   Def("device_info", "Diagnóstico del teléfono: RAM, CPU, almacenamiento, batería, temperatura y red.", emptyList()),
                   Def("open_camera", "Abre la app de cámara del teléfono para que el señor la use (no toma fotos por sí sola; para eso usa take_photo o camera_see).", emptyList()),
                   Def("take_photo", "Toma una foto con la cámara y la guarda en la galería.", listOf(p("front", "boolean", "true para cámara frontal (selfie)", false))),
+                  Def("open_eye", "Abre Cerberus Eye: pantalla con la cámara a la vista para que el señor te pregunte por voz qué ve, lea texto o describa en modo continuo. Úsala cuando pida visión en vivo, 'visión guiada' o mirar con la cámara.", emptyList()),
                   Def("camera_see", "Toma una foto con la cámara y la analiza con visión: úsala cuando el señor pida describir o decir qué se ve en la cámara.", listOf(p("question", "string", "qué quiere saber de lo que ve la cámara", false), p("front", "boolean", "true para cámara frontal", false))),
                   Def("calendar_add", "Anota un evento o recordatorio en el calendario del teléfono. Calcula la fecha exacta a partir de la fecha de hoy.", listOf(p("title", "string", "título del evento"), p("date", "string", "fecha AAAA-MM-DD"), p("time", "string", "hora HH:mm en 24 h; vacío si es todo el día", false), p("duration_min", "number", "duración en minutos", false), p("reminder_min", "number", "avisar tantos minutos antes", false))),
                   Def("calendar_birthday", "Guarda un cumpleaños en el calendario, repetido cada año.", listOf(p("name", "string", "nombre de la persona"), p("date", "string", "fecha MM-dd o AAAA-MM-dd"))),
@@ -6607,12 +7151,12 @@ jobs:
 
               private fun runRaw(ctx: Context, a: Actions, name: String, args: JSONObject): String {
                   fun acc(block: (CerberusAccess) -> String): String =
-                      CerberusAccess.inst?.let(block)
+                      (CerberusAccess.inst ?: (if (CerberusAccess.ensureEnabled(ctx)) CerberusAccess.inst else null))?.let(block)
                           ?: "La accesibilidad no está activada. Dígale al señor que la active en Ajustes, botón 4."
                   return try {
                       when (name) {
                           "open_app" -> {
-                              val r = a.openApp(args.optString("name"))
+                              val r = a.openApp(args.optString("name"), true)
                               Thread.sleep(1500)
                               r
                           }
@@ -6630,8 +7174,12 @@ jobs:
                           "tap_text" -> acc { if (it.clickText(args.optString("text"))) "Pulsado." else "No encontré ese texto en la pantalla." }
                           "type_text" -> acc { if (it.typeText(args.optString("text"))) "Escrito." else "No hay un campo de texto activo." }
                           "scroll" -> acc {
-                              it.scroll(args.optString("direction") != "up")
-                              "Hecho."
+                              val before = it.screenLabels()
+                              val ok = it.scroll(args.optString("direction") != "up")
+                              Thread.sleep(800)
+                              if (!ok) "No encontré nada desplazable en esta pantalla; prueba con swipe."
+                              else if (before == it.screenLabels()) "Pedí el desplazamiento pero la pantalla NO cambió (quizá no hay más contenido). No digas que funcionó."
+                              else "Desplazado: la pantalla cambió."
                           }
                           "press" -> acc {
                               val g = when (args.optString("button")) {
@@ -6668,13 +7216,20 @@ jobs:
                               if (b == null) "No pude capturar la pantalla (requiere Android 11 o superior y reactivar la accesibilidad)."
                               else Brain(ctx).vision(b, args.optString("question", "Describe la pantalla."))
                           }
-                          "swipe" -> acc { if (it.swipeDir(args.optString("direction"))) "Deslizado." else "No pude deslizar (dirección: up, down, left o right)." }
+                          "swipe" -> acc {
+                              val before = it.screenLabels()
+                              val ok = it.swipeDir(args.optString("direction"))
+                              Thread.sleep(800)
+                              if (!ok) "El gesto no se pudo ejecutar o Android lo canceló (dirección válida: up, down, left o right). No digas que lo hiciste."
+                              else if (before == it.screenLabels()) "Hice el gesto pero la pantalla NO cambió (quizá no hay más contenido o la app lo ignoró). No digas que funcionó."
+                              else "Deslizado: la pantalla cambió."
+                          }
                           "drag" -> acc {
                               val dm = ctx.resources.displayMetrics
                               val pc = args.optBoolean("percent", false)
                               fun cx(v: Double) = (if (pc) v / 100.0 * dm.widthPixels else v).toFloat()
                               fun cy(v: Double) = (if (pc) v / 100.0 * dm.heightPixels else v).toFloat()
-                              if (it.swipe(cx(args.optDouble("x1")), cy(args.optDouble("y1")), cx(args.optDouble("x2")), cy(args.optDouble("y2")), 500)) "Arrastrado." else "No pude arrastrar."
+                              if (it.swipe(cx(args.optDouble("x1")), cy(args.optDouble("y1")), cx(args.optDouble("x2")), cy(args.optDouble("y2")), 500)) "Arrastre ejecutado; verifica en la pantalla que cambió." else "El arrastre no se ejecutó."
                           }
                           "long_press" -> acc {
                               val dm = ctx.resources.displayMetrics
@@ -6712,6 +7267,7 @@ jobs:
                           "device_info" -> CerberusDevice.report(ctx)
                           "open_camera" -> CerberusApps.openCamera(ctx)
                           "take_photo" -> CerberusApps.takePhoto(ctx, args.optBoolean("front", false))
+                          "open_eye" -> { CerberusEyeActivity.open(ctx); "Abrí Cerberus Eye con la cámara a la vista. Dile al señor que pulse «¿Qué ves?», «Leer texto», «Preguntar» o «Continuo»." }
                           "camera_see" -> CerberusApps.seeCamera(ctx, args.optString("question"), args.optBoolean("front", false))
                           "calendar_add" -> CerberusCalendar.addEvent(ctx, args.optString("title"), args.optString("date"), args.optString("time"), args.optInt("duration_min", 60), args.optInt("reminder_min", 30))
                           "calendar_birthday" -> CerberusCalendar.addBirthday(ctx, args.optString("name"), args.optString("date"))
@@ -6957,10 +7513,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.13.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.16.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12.13
-          path: dist/Cerberus-v12.13.apk
+          name: Cerberus-v12.16
+          path: dist/Cerberus-v12.16.apk
