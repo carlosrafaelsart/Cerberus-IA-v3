@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1219
-                  versionName '12.19'
+                  versionCode 1220
+                  versionName '12.20'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -76,6 +76,8 @@ jobs:
 
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
               <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+              <uses-permission android:name="android.permission.WRITE_SETTINGS" />
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -885,7 +887,7 @@ jobs:
                   "herramienta falló o no pudiste verificar algo, cuéntalo tal cual. Si no estás seguro de qué hay en pantalla, " +
                   "usa read_screen (o look_screen) y decide con lo que ves, no adivines dónde tocar. " +
                   "Cuando pongas música dile al señor exactamente qué artista y título entendiste; si la herramienta avisa de que lo que suena NO coincide, díselo sin inventar. " +
-                  "Si el resultado de open_app dice LISTO, la app ya está abierta: no vuelvas a abrirla ni pulses Atrás/Inicio. Para ver con la cámara en vivo o \"visión guiada\" usa open_eye. ABRIR APPS: si el señor solo te pide abrir una aplicación (por ejemplo \"abre YouTube\"), ábrela y pregúntale qué quiere escuchar o hacer en ella; no sigas actuando hasta que responda. Solo si te dice qué hacer (\"reproduce X en YouTube\", \"pon X en Spotify\", \"pon X en el reproductor\") usa play_media directamente, con app = spotify, youtube, el nombre de la app, o \"reproductor\" para el reproductor predeterminado. Si pide qué ves con la cámara, usa camera_see de inmediato. " +
+                  "Si el resultado de open_app dice LISTO, la app ya está abierta: no vuelvas a abrirla ni pulses Atrás/Inicio. Para ver con la cámara en vivo o \"visión guiada\" usa open_eye. HERRAMIENTAS NUEVAS: set_alarm/set_timer (di que se pidió al Reloj, no que está confirmado), set_volume y set_brightness (porcentajes exactos), maps (lugares y navegación), weather (clima con fuente y fecha) y wikipedia (cita el enlace). Si no hay conexión, dilo. ABRIR APPS: si el señor solo te pide abrir una aplicación (por ejemplo \"abre YouTube\"), ábrela y pregúntale qué quiere escuchar o hacer en ella; no sigas actuando hasta que responda. Solo si te dice qué hacer (\"reproduce X en YouTube\", \"pon X en Spotify\", \"pon X en el reproductor\") usa play_media directamente, con app = spotify, youtube, el nombre de la app, o \"reproductor\" para el reproductor predeterminado. Si pide qué ves con la cámara, usa camera_see de inmediato. " +
                   "CONTROL DEL MÓVIL (método): 1) mira la pantalla (read_screen, o look_screen si no hay texto), 2) haz UNA acción, 3) comprueba el resultado en 'Pantalla ahora' antes de seguir. Para buscar algo, abre la búsqueda, escribe y elige el resultado que coincide por nombre. Si no está visible, desliza (swipe) y vuelve a mirar. No repitas la misma acción más de dos veces: cambia de estrategia o dile al señor qué falla. Nunca digas que terminaste algo que no verificaste. " +
                   "IDEAS PROACTIVAS: cuando converses sobre cualquier tema, aporta ideas propias: sugiere 1 a 3 ideas, ángulos, mejoras, alternativas o próximos pasos creativos y útiles relacionados con lo que se habla, sin esperar a que te las pidan. Hazlas concretas y originales, no obvias; si el señor pide una acción rápida (abrir algo, llamar, poner música), ejecútala primero y sugiere solo si aporta de verdad. Si te pide ideas, da más y de variados tipos. " +
                   "PERSONALIDAD (muy marcada): eres intelectual, culto y agudo, con humor sarcástico, ingenioso y seco, y muy expresivo. " +
@@ -3889,6 +3891,184 @@ jobs:
                   io.shutdownNow()
                   Bus.emit("idle", "Cerberus desactivado.")
                   super.onDestroy()
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusServices.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.content.Context
+          import android.content.Intent
+          import android.media.AudioManager
+          import android.net.Uri
+          import android.provider.AlarmClock
+          import android.provider.Settings
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import java.net.URLEncoder
+
+          /** Alarmas, temporizadores, volumen, brillo, mapas, clima y Wikipedia con las API oficiales de Android o públicas sin clave. */
+          object CerberusServices {
+
+              private fun get(url: String): String? = try {
+                  val h = URL(url).openConnection() as HttpURLConnection
+                  h.connectTimeout = 10000
+                  h.readTimeout = 15000
+                  h.setRequestProperty("User-Agent", "CerberusIA/1.0 (Android; CarlosArt)")
+                  if (h.responseCode != 200) null else h.inputStream.bufferedReader().readText()
+              } catch (e: Exception) { null }
+
+              private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+              fun alarm(ctx: Context, hour: Int, minute: Int, label: String): String {
+                  if (hour !in 0..23 || minute !in 0..59) return "Hora inválida (hour 0-23, minute 0-59)."
+                  return try {
+                      val i = Intent(AlarmClock.ACTION_SET_ALARM)
+                          .putExtra(AlarmClock.EXTRA_HOUR, hour)
+                          .putExtra(AlarmClock.EXTRA_MINUTES, minute)
+                          .putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Cerberus" })
+                          .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      ctx.startActivity(i)
+                      "Pedí a la app Reloj una alarma a las %02d:%02d. Android no me confirma que se creó: dile al señor que la compruebe en el Reloj.".format(hour, minute)
+                  } catch (e: Exception) {
+                      "No pude crear la alarma: " + (e.message ?: "no hay app de reloj compatible")
+                  }
+              }
+
+              fun timer(ctx: Context, seconds: Int, label: String): String {
+                  if (seconds < 1) return "Duración inválida."
+                  return try {
+                      val i = Intent(AlarmClock.ACTION_SET_TIMER)
+                          .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+                          .putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Cerberus" })
+                          .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      ctx.startActivity(i)
+                      "Pedí a la app Reloj un temporizador de $seconds segundos. Android no me confirma que arrancó: dile al señor que lo compruebe."
+                  } catch (e: Exception) {
+                      "No pude crear el temporizador: " + (e.message ?: "no hay app de reloj compatible")
+                  }
+              }
+
+              fun setVolume(ctx: Context, percent: Int, stream: String): String {
+                  val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                  val st = when (stream.lowercase()) {
+                      "ring", "timbre", "tono" -> AudioManager.STREAM_RING
+                      "alarm", "alarma" -> AudioManager.STREAM_ALARM
+                      "call", "llamada" -> AudioManager.STREAM_VOICE_CALL
+                      else -> AudioManager.STREAM_MUSIC
+                  }
+                  return try {
+                      val max = am.getStreamMaxVolume(st)
+                      val v = Math.round(percent.coerceIn(0, 100) / 100f * max)
+                      am.setStreamVolume(st, v, AudioManager.FLAG_SHOW_UI)
+                      "Volumen ajustado a " + percent.coerceIn(0, 100) + "% (nivel $v de $max). Verificado: " + (am.getStreamVolume(st) == v)
+                  } catch (e: Exception) {
+                      "Android no permite ese cambio (¿modo No molestar?): " + (e.message ?: "")
+                  }
+              }
+
+              fun setBrightness(ctx: Context, percent: Int): String {
+                  val p = percent.coerceIn(1, 100)
+                  if (!Settings.System.canWrite(ctx)) {
+                      return try {
+                          val i = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          ctx.startActivity(i)
+                          "Para cambiar el brillo Android exige un permiso. Abrí la pantalla de permiso: dile al señor que active «Permitir modificar ajustes del sistema» para Cerberus y repita la orden."
+                      } catch (e: Exception) { "Falta el permiso de modificar ajustes del sistema y no pude abrir su pantalla." }
+                  }
+                  return try {
+                      Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                      Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, Math.round(p * 255 / 100f))
+                      "Brillo ajustado al $p%."
+                  } catch (e: Exception) { "No pude cambiar el brillo: " + (e.message ?: "") }
+              }
+
+              fun maps(ctx: Context, query: String, navigate: Boolean): String {
+                  if (query.isBlank()) return "Falta el lugar."
+                  return try {
+                      val uri = if (navigate) "google.navigation:q=" + enc(query) else "geo:0,0?q=" + enc(query)
+                      ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                      if (navigate) "Abrí la navegación hacia $query." else "Abrí el mapa buscando $query."
+                  } catch (e: Exception) {
+                      try {
+                          ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=" + enc(query))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                          "No hay app de mapas; abrí $query en el navegador."
+                      } catch (e2: Exception) { "No pude abrir mapas: " + (e2.message ?: "") }
+                  }
+              }
+
+              private fun wmo(c: Int): String = when (c) {
+                  0 -> "despejado"
+                  1 -> "mayormente despejado"
+                  2 -> "parcialmente nublado"
+                  3 -> "nublado"
+                  45, 48 -> "niebla"
+                  51, 53, 55 -> "llovizna"
+                  56, 57 -> "llovizna helada"
+                  61 -> "lluvia ligera"
+                  63 -> "lluvia moderada"
+                  65 -> "lluvia fuerte"
+                  66, 67 -> "lluvia helada"
+                  71, 73, 75, 77 -> "nieve"
+                  80, 81, 82 -> "chubascos"
+                  85, 86 -> "chubascos de nieve"
+                  95 -> "tormenta"
+                  96, 99 -> "tormenta con granizo"
+                  else -> "condición desconocida"
+              }
+
+              fun weather(place: String): String {
+                  if (place.isBlank()) return "Falta la ciudad."
+                  val g = get("https://geocoding-api.open-meteo.com/v1/search?name=" + enc(place) + "&count=1&language=es")
+                      ?: return "Sin conexión: no pude consultar el clima ahora."
+                  val res = try { JSONObject(g).optJSONArray("results") } catch (e: Exception) { null }
+                  if (res == null || res.length() == 0) return "No encontré el lugar \"$place\"."
+                  val r = res.getJSONObject(0)
+                  val lat = r.getDouble("latitude")
+                  val lon = r.getDouble("longitude")
+                  val name = r.optString("name") + ", " + r.optString("country")
+                  val f = get("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+                      "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m" +
+                      "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=3")
+                      ?: return "Sin conexión: no pude consultar el clima ahora."
+                  return try {
+                      val j = JSONObject(f)
+                      val c = j.getJSONObject("current")
+                      val d = j.getJSONObject("daily")
+                      val sb = StringBuilder()
+                      sb.append("Clima en $name (Open-Meteo, datos de ").append(c.optString("time")).append("): ")
+                      sb.append(Math.round(c.getDouble("temperature_2m"))).append("°C, sensación ").append(Math.round(c.getDouble("apparent_temperature")))
+                      sb.append("°C, ").append(wmo(c.getInt("weather_code"))).append(", humedad ").append(c.getInt("relative_humidity_2m"))
+                      sb.append("%, viento ").append(Math.round(c.getDouble("wind_speed_10m"))).append(" km/h. Pronóstico: ")
+                      val days = d.getJSONArray("time")
+                      for (i in 0 until days.length()) {
+                          sb.append(days.getString(i)).append(": ").append(Math.round(d.getJSONArray("temperature_2m_min").getDouble(i))).append("–")
+                              .append(Math.round(d.getJSONArray("temperature_2m_max").getDouble(i))).append("°C, ")
+                              .append(wmo(d.getJSONArray("weather_code").getInt(i))).append(", lluvia ")
+                              .append(d.getJSONArray("precipitation_probability_max").optInt(i)).append("%; ")
+                      }
+                      sb.toString()
+                  } catch (e: Exception) { "Recibí una respuesta del clima que no pude interpretar." }
+              }
+
+              fun wikipedia(topic: String): String {
+                  if (topic.isBlank()) return "Falta el tema."
+                  val s = get("https://es.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=1&srsearch=" + enc(topic))
+                      ?: return "Sin conexión: no pude consultar Wikipedia."
+                  val hit = try { JSONObject(s).getJSONObject("query").getJSONArray("search") } catch (e: Exception) { null }
+                  if (hit == null || hit.length() == 0) return "Wikipedia no tiene resultados para \"$topic\"."
+                  val title = hit.getJSONObject(0).getString("title")
+                  val sum = get("https://es.wikipedia.org/api/rest_v1/page/summary/" + enc(title).replace("+", "%20"))
+                      ?: return "Encontré «$title» pero no pude leer el resumen."
+                  return try {
+                      val j = JSONObject(sum)
+                      val url = j.optJSONObject("content_urls")?.optJSONObject("desktop")?.optString("page") ?: ""
+                      "Wikipedia · $title: " + j.optString("extract").take(1200) + (if (url.isNotEmpty()) " Fuente: $url" else "")
+                  } catch (e: Exception) { "No pude interpretar el resumen de Wikipedia." }
               }
           }
           CERBEOF
@@ -7177,6 +7357,13 @@ jobs:
                   Def("find_on_screen", "Comprueba si un texto está visible ahora en la pantalla.", listOf(p("text", "string", "texto a buscar"))),
                   Def("wait_for_text", "Espera hasta que aparezca un texto en pantalla (máx. 10 s).", listOf(p("text", "string", "texto esperado"), p("seconds", "number", "segundos máximos", false))),
                   Def("open_url", "Abre un enlace web o esquema de app (https://…).", listOf(p("url", "string", "dirección"))),
+                  Def("set_alarm", "Crea una alarma en la app Reloj. Calcula la hora exacta a partir de la hora actual si el señor dice 'en 30 minutos' o 'mañana'.", listOf(p("hour", "number", "hora 0-23"), p("minute", "number", "minuto 0-59"), p("label", "string", "nombre de la alarma", false))),
+                  Def("set_timer", "Crea un temporizador en la app Reloj.", listOf(p("seconds", "number", "duración en segundos"), p("label", "string", "nombre", false))),
+                  Def("set_volume", "Pone el volumen en un porcentaje exacto (0-100).", listOf(p("percent", "number", "0 a 100"), p("stream", "string", "music (por defecto), ring o alarm", false))),
+                  Def("set_brightness", "Pone el brillo de pantalla en un porcentaje (1-100). Si falta el permiso, abre su pantalla.", listOf(p("percent", "number", "1 a 100"))),
+                  Def("maps", "Abre el mapa buscando un lugar o inicia la navegación hacia él.", listOf(p("query", "string", "lugar o dirección"), p("navigate", "boolean", "true para navegar hasta allí", false))),
+                  Def("weather", "Consulta el clima actual y el pronóstico de 3 días de una ciudad (Open-Meteo).", listOf(p("city", "string", "ciudad, por ejemplo Santo Domingo"))),
+                  Def("wikipedia", "Busca un tema en Wikipedia en español y devuelve el resumen con su enlace.", listOf(p("topic", "string", "tema"))),
                   Def("wait", "Espera unos segundos a que cargue una pantalla.", listOf(p("seconds", "number", "segundos, de 1 a 6")))
               )
 
@@ -7354,6 +7541,13 @@ jobs:
                               }
                               if (found) "El texto apareció." else "El texto no apareció a tiempo."
                           }
+                          "set_alarm" -> CerberusServices.alarm(ctx, args.optInt("hour", -1), args.optInt("minute", 0), args.optString("label"))
+                          "set_timer" -> CerberusServices.timer(ctx, args.optInt("seconds", 0), args.optString("label"))
+                          "set_volume" -> CerberusServices.setVolume(ctx, args.optInt("percent", 50), args.optString("stream"))
+                          "set_brightness" -> CerberusServices.setBrightness(ctx, args.optInt("percent", 50))
+                          "maps" -> CerberusServices.maps(ctx, args.optString("query"), args.optBoolean("navigate", false))
+                          "weather" -> CerberusServices.weather(args.optString("city"))
+                          "wikipedia" -> CerberusServices.wikipedia(args.optString("topic"))
                           "open_url" -> {
                               val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(args.optString("url")))
                               i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -7616,10 +7810,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.19.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.20.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12.19
-          path: dist/Cerberus-v12.19.apk
+          name: Cerberus-v12.20
+          path: dist/Cerberus-v12.20.apk
