@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1220
-                  versionName '12.20'
+                  versionCode 1221
+                  versionName '12.21'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -6428,6 +6428,7 @@ jobs:
               }
 
               override fun onDraw(cv: Canvas) {
+                  if (width < 8 || height < 8) return
                   val base = when (state) {
                       "thinking" -> 0xFFFFB347.toInt()
                       "speaking" -> 0xFF7DF9FF.toInt()
@@ -6605,7 +6606,7 @@ jobs:
                   paint.style = Paint.Style.FILL
                   paint.color = Color.WHITE
                   paint.shader = RadialGradient(
-                      cx, cy - bh * 0.05f, bw * 0.6f,
+                      cx, cy - bh * 0.05f, maxOf(bw * 0.6f, 1f),
                       intArrayOf(alpha(0x3F8CFF, 120), alpha(0x2A4BD8, 70), alpha(0x1A2A9A, 28)), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP
                   )
                   cv.drawPath(body, paint)
@@ -7810,10 +7811,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.20.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.21.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12.20
-          path: dist/Cerberus-v12.20.apk
+          name: Cerberus-v12.21
+          path: dist/Cerberus-v12.21.apk
