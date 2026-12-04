@@ -59,8 +59,24 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1221
-                  versionName '12.21'
+                  versionCode 1224
+                  versionName '12.24'
+              }
+              def ksFile = file('cerberus.p12')
+              def ksPass = System.getenv('CERBERUS_KS_PASS')
+              if (ksFile.exists() && ksPass) {
+                  signingConfigs {
+                      cerberus {
+                          storeFile ksFile
+                          storeType 'pkcs12'
+                          storePassword ksPass
+                          keyAlias 'cerberus'
+                          keyPassword ksPass
+                      }
+                  }
+                  buildTypes {
+                      debug { signingConfig signingConfigs.cerberus }
+                  }
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -887,7 +903,7 @@ jobs:
                   "herramienta falló o no pudiste verificar algo, cuéntalo tal cual. Si no estás seguro de qué hay en pantalla, " +
                   "usa read_screen (o look_screen) y decide con lo que ves, no adivines dónde tocar. " +
                   "Cuando pongas música dile al señor exactamente qué artista y título entendiste; si la herramienta avisa de que lo que suena NO coincide, díselo sin inventar. " +
-                  "Si el resultado de open_app dice LISTO, la app ya está abierta: no vuelvas a abrirla ni pulses Atrás/Inicio. Para ver con la cámara en vivo o \"visión guiada\" usa open_eye. HERRAMIENTAS NUEVAS: set_alarm/set_timer (di que se pidió al Reloj, no que está confirmado), set_volume y set_brightness (porcentajes exactos), maps (lugares y navegación), weather (clima con fuente y fecha) y wikipedia (cita el enlace). Si no hay conexión, dilo. ABRIR APPS: si el señor solo te pide abrir una aplicación (por ejemplo \"abre YouTube\"), ábrela y pregúntale qué quiere escuchar o hacer en ella; no sigas actuando hasta que responda. Solo si te dice qué hacer (\"reproduce X en YouTube\", \"pon X en Spotify\", \"pon X en el reproductor\") usa play_media directamente, con app = spotify, youtube, el nombre de la app, o \"reproductor\" para el reproductor predeterminado. Si pide qué ves con la cámara, usa camera_see de inmediato. " +
+                  "Si el resultado de open_app dice LISTO, la app ya está abierta: no vuelvas a abrirla ni pulses Atrás/Inicio. Para ver con la cámara en vivo o \"visión guiada\" usa open_eye. HERRAMIENTAS NUEVAS: set_alarm/set_timer (di que se pidió al Reloj, no que está confirmado), set_volume y set_brightness (porcentajes exactos), maps (lugares y navegación), weather (clima con fuente y fecha) y wikipedia (cita el enlace). Si no hay conexión, dilo. create_pdf (redacta el contenido completo y dile dónde quedó guardado; solo PDF por ahora, Word y PowerPoint aún no existen: no digas que los haces). ABRIR APPS: si el señor solo te pide abrir una aplicación (por ejemplo \"abre YouTube\"), ábrela y pregúntale qué quiere escuchar o hacer en ella; no sigas actuando hasta que responda. Solo si te dice qué hacer (\"reproduce X en YouTube\", \"pon X en Spotify\", \"pon X en el reproductor\") usa play_media directamente, con app = spotify, youtube, el nombre de la app, o \"reproductor\" para el reproductor predeterminado. Si pide qué ves con la cámara, usa camera_see de inmediato. " +
                   "CONTROL DEL MÓVIL (método): 1) mira la pantalla (read_screen, o look_screen si no hay texto), 2) haz UNA acción, 3) comprueba el resultado en 'Pantalla ahora' antes de seguir. Para buscar algo, abre la búsqueda, escribe y elige el resultado que coincide por nombre. Si no está visible, desliza (swipe) y vuelve a mirar. No repitas la misma acción más de dos veces: cambia de estrategia o dile al señor qué falla. Nunca digas que terminaste algo que no verificaste. " +
                   "IDEAS PROACTIVAS: cuando converses sobre cualquier tema, aporta ideas propias: sugiere 1 a 3 ideas, ángulos, mejoras, alternativas o próximos pasos creativos y útiles relacionados con lo que se habla, sin esperar a que te las pidan. Hazlas concretas y originales, no obvias; si el señor pide una acción rápida (abrir algo, llamar, poner música), ejecútala primero y sugiere solo si aporta de verdad. Si te pide ideas, da más y de variados tipos. " +
                   "PERSONALIDAD (muy marcada): eres intelectual, culto y agudo, con humor sarcástico, ingenioso y seco, y muy expresivo. " +
@@ -2377,6 +2393,114 @@ jobs:
                   val up = SystemClock.elapsedRealtime() / 1000L
                   sb.append("Encendido desde hace ").append(up / 3600L).append(" h ").append((up % 3600L) / 60L).append(" min.")
                   return sb.toString()
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusDocs.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.content.ContentValues
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Typeface
+          import android.graphics.pdf.PdfDocument
+          import android.os.Build
+          import android.os.Environment
+          import android.provider.MediaStore
+          import android.text.Layout
+          import android.text.SpannableStringBuilder
+          import android.text.Spanned
+          import android.text.StaticLayout
+          import android.text.TextPaint
+          import android.text.style.RelativeSizeSpan
+          import android.text.style.StyleSpan
+          import java.io.File
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          /** Generación de documentos PDF con la API nativa de Android (sin librerías). */
+          object CerberusDocs {
+
+              fun pdf(ctx: Context, title: String, content: String): String {
+                  if (content.isBlank()) return "No hay contenido para el PDF."
+                  val clean = content.replace("**", "").replace(Regex("(?m)^#{1,6}\\s*"), "").replace("\r", "")
+                  val name = (title.ifBlank { "Documento" }).replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().take(40).ifEmpty { "Documento" } +
+                      "_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".pdf"
+                  val w = 595
+                  val h = 842
+                  val m = 48
+                  return try {
+                      val tp = TextPaint()
+                      tp.isAntiAlias = true
+                      tp.textSize = 12f
+                      tp.color = 0xFF111111.toInt()
+                      val sb = SpannableStringBuilder()
+                      if (title.isNotBlank()) {
+                          sb.append(title).append("\n\n")
+                          sb.setSpan(StyleSpan(Typeface.BOLD), 0, title.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                          sb.setSpan(RelativeSizeSpan(1.6f), 0, title.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                      }
+                      sb.append(clean)
+                      val layout = StaticLayout.Builder.obtain(sb, 0, sb.length, tp, w - 2 * m)
+                          .setAlignment(Layout.Alignment.ALIGN_NORMAL).setLineSpacing(3f, 1f).build()
+                      val doc = PdfDocument()
+                      val pageH = h - 2 * m
+                      var line = 0
+                      var pageNo = 0
+                      while (line < layout.lineCount) {
+                          val top = layout.getLineTop(line)
+                          var end = line
+                          while (end < layout.lineCount && layout.getLineBottom(end) - top <= pageH) end++
+                          if (end == line) end++
+                          pageNo++
+                          val page = doc.startPage(PdfDocument.PageInfo.Builder(w, h, pageNo).create())
+                          val c = page.canvas
+                          c.save()
+                          c.clipRect(m.toFloat(), m.toFloat(), (w - m).toFloat(), (m + (layout.getLineBottom(end - 1) - top)).toFloat())
+                          c.translate(m.toFloat(), (m - top).toFloat())
+                          layout.draw(c)
+                          c.restore()
+                          val foot = TextPaint(tp)
+                          foot.textSize = 9f
+                          foot.color = 0xFF777777.toInt()
+                          c.drawText("Cerberus IA · página $pageNo", m.toFloat(), (h - 20).toFloat(), foot)
+                          doc.finishPage(page)
+                          line = end
+                      }
+                      val uri: android.net.Uri?
+                      val dest: String
+                      if (Build.VERSION.SDK_INT >= 29) {
+                          val cv = ContentValues()
+                          cv.put(MediaStore.Downloads.DISPLAY_NAME, name)
+                          cv.put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                          cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Cerberus")
+                          uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
+                          if (uri == null) { doc.close(); return "Android no me dejó crear el archivo en Descargas." }
+                          ctx.contentResolver.openOutputStream(uri)?.use { doc.writeTo(it) }
+                          dest = "Descargas/Cerberus/$name"
+                      } else {
+                          val dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: ctx.filesDir
+                          dir.mkdirs()
+                          val f = File(dir, name)
+                          f.outputStream().use { doc.writeTo(it) }
+                          uri = null
+                          dest = f.absolutePath
+                      }
+                      doc.close()
+                      var opened = false
+                      if (uri != null) {
+                          try {
+                              ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf")
+                                  .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                              opened = true
+                          } catch (e: Exception) { }
+                      }
+                      "LISTO. PDF de $pageNo página(s) guardado en $dest." + (if (opened) " Lo abrí en el visor." else " No encontré un visor de PDF; ábralo desde Archivos.")
+                  } catch (e: Exception) {
+                      "No pude crear el PDF: " + (e.message ?: "error")
+                  }
               }
           }
           CERBEOF
@@ -7365,6 +7489,7 @@ jobs:
                   Def("maps", "Abre el mapa buscando un lugar o inicia la navegación hacia él.", listOf(p("query", "string", "lugar o dirección"), p("navigate", "boolean", "true para navegar hasta allí", false))),
                   Def("weather", "Consulta el clima actual y el pronóstico de 3 días de una ciudad (Open-Meteo).", listOf(p("city", "string", "ciudad, por ejemplo Santo Domingo"))),
                   Def("wikipedia", "Busca un tema en Wikipedia en español y devuelve el resumen con su enlace.", listOf(p("topic", "string", "tema"))),
+                  Def("create_pdf", "Crea un documento PDF con el título y el texto completo que tú redactes (puedes usar saltos de línea; no uses tablas) y lo guarda en Descargas/Cerberus. Redacta TODO el contenido antes de llamarla.", listOf(p("title", "string", "título del documento"), p("content", "string", "texto completo del documento"))),
                   Def("wait", "Espera unos segundos a que cargue una pantalla.", listOf(p("seconds", "number", "segundos, de 1 a 6")))
               )
 
@@ -7549,6 +7674,7 @@ jobs:
                           "maps" -> CerberusServices.maps(ctx, args.optString("query"), args.optBoolean("navigate", false))
                           "weather" -> CerberusServices.weather(args.optString("city"))
                           "wikipedia" -> CerberusServices.wikipedia(args.optString("topic"))
+                          "create_pdf" -> CerberusDocs.pdf(ctx, args.optString("title"), args.optString("content"))
                           "open_url" -> {
                               val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(args.optString("url")))
                               i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -7806,15 +7932,25 @@ jobs:
           CERBEOF
 
       - name: Compilar APK
-        run: gradle assembleDebug --stacktrace
+        env:
+          KS_B64: ${{ secrets.CERBERUS_KEYSTORE_B64 }}
+          CERBERUS_KS_PASS: ${{ secrets.CERBERUS_KEYSTORE_PASS }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$CERBERUS_KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > app/cerberus.p12
+            echo "Firmando con la llave fija de Cerberus (actualiza sin desinstalar)."
+          else
+            echo "::warning::Faltan los secretos CERBERUS_KEYSTORE_B64 y CERBERUS_KEYSTORE_PASS: el APK se firma con una llave temporal y para instalarlo habrá que desinstalar la versión anterior."
+          fi
+          gradle assembleDebug --stacktrace
 
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.21.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.24.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12.21
-          path: dist/Cerberus-v12.21.apk
+          name: Cerberus-v12.24
+          path: dist/Cerberus-v12.24.apk
