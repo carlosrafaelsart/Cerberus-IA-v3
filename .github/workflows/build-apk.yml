@@ -59,8 +59,8 @@ jobs:
                   applicationId 'com.carlosart.cerberus'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1225
-                  versionName '12.25'
+                  versionCode 1227
+                  versionName '12.27'
               }
               def ksFile = file('cerberus.p12')
               def ksPass = System.getenv('CERBERUS_KS_PASS')
@@ -393,6 +393,17 @@ jobs:
                       return call(it.groupValues[3])
                   }
 
+                  Regex("^(?:abre\\s+\\S+\\s+y\\s+)?(?:reproduce(?:me)?|reproducir|pon(?:me)?|toca|quiero escuchar|escuchar)\\s+(.+?)\\s+(?:en|por|desde|con)\\s+(?:el\\s+|la\\s+)?(youtube|spotify|reproductor(?: de m[uú]sica)?|m[uú]sica)\\s*$", RegexOption.IGNORE_CASE)
+                      .find(raw.trim())?.let { m ->
+                          val q = m.groupValues[1].trim().trim('"', '\'', '.', ',')
+                          val appRaw = m.groupValues[2].lowercase()
+                          val app = if (appRaw.startsWith("youtube")) "youtube" else if (appRaw.startsWith("spotify")) "spotify" else "reproductor"
+                          if (q.isNotEmpty()) {
+                              val r = CerberusApps.play(ctx, app, q)
+                              return if (r.startsWith("LISTO")) "Reproduciendo " + q + " en " + (if (app == "reproductor") "el reproductor" else app.replaceFirstChar { it.uppercase() }) + "."
+                              else "No pude reproducir " + q + ": " + r.substringBefore(". ").take(200)
+                          }
+                      }
                   Regex("(vision guiada|cerberus eye|ojo de cerberus|camara en vivo|vision en vivo|abre.*vision)").find(t)?.let {
                       CerberusEyeActivity.open(ctx)
                       return "Abriendo Cerberus Eye. Apunte la cámara y pregúnteme qué veo."
@@ -408,7 +419,7 @@ jobs:
               }
 
               private fun viaTool(name: String, args: JSONObject): String {
-                  if (Tools.needsConfirm(name) && Cfg.confirmOn(ctx)) {
+                  if (Tools.needsConfirm(name) && (Cfg.confirmOn(ctx) || Tools.alwaysConfirm(name))) {
                       Tools.setPending(name, args)
                       return Tools.question(name, args)
                   }
@@ -913,7 +924,7 @@ jobs:
                   "herramienta falló o no pudiste verificar algo, cuéntalo tal cual. Si no estás seguro de qué hay en pantalla, " +
                   "usa read_screen (o look_screen) y decide con lo que ves, no adivines dónde tocar. " +
                   "Cuando pongas música dile al señor exactamente qué artista y título entendiste; si la herramienta avisa de que lo que suena NO coincide, díselo sin inventar. " +
-                  "Si el resultado de open_app dice LISTO, la app ya está abierta: no vuelvas a abrirla ni pulses Atrás/Inicio. Para ver con la cámara en vivo o \"visión guiada\" usa open_eye. HERRAMIENTAS NUEVAS: set_alarm/set_timer (di que se pidió al Reloj, no que está confirmado), set_volume y set_brightness (porcentajes exactos), maps (lugares y navegación), weather (clima con fuente y fecha) y wikipedia (cita el enlace). Si no hay conexión, dilo. create_pdf (redacta el contenido completo y dile dónde quedó guardado; solo PDF por ahora, Word y PowerPoint aún no existen: no digas que los haces). read_notifications (solo si el señor lo pide; resume sin inventar y no repitas códigos ni datos sensibles en voz alta). ABRIR APPS: si el señor solo te pide abrir una aplicación (por ejemplo \"abre YouTube\"), ábrela y pregúntale qué quiere escuchar o hacer en ella; no sigas actuando hasta que responda. Solo si te dice qué hacer (\"reproduce X en YouTube\", \"pon X en Spotify\", \"pon X en el reproductor\") usa play_media directamente, con app = spotify, youtube, el nombre de la app, o \"reproductor\" para el reproductor predeterminado. Si pide qué ves con la cámara, usa camera_see de inmediato. " +
+                  "Si el resultado de open_app dice LISTO, la app ya está abierta: no vuelvas a abrirla ni pulses Atrás/Inicio. Para ver con la cámara en vivo o \"visión guiada\" usa open_eye. HERRAMIENTAS NUEVAS: set_alarm/set_timer (di que se pidió al Reloj, no que está confirmado), set_volume y set_brightness (porcentajes exactos), maps (lugares y navegación), weather (clima con fuente y fecha) y wikipedia (cita el enlace). Si no hay conexión, dilo. create_pdf (redacta el contenido completo y dile dónde quedó guardado; solo PDF por ahora, Word y PowerPoint aún no existen: no digas que los haces). read_notifications (solo si el señor lo pide; resume sin inventar y no repitas códigos ni datos sensibles en voz alta). GITHUB: tienes gh_* para leer repos, ver compilaciones, ejecutar workflows, crear issues y escribir archivos (siempre con confirmación del señor). Para modificar un archivo, léelo primero con gh_read y envía el archivo completo; nunca inventes su contenido. Colab solo se puede abrir, no controlar. gmail_search y drive_search (solo lectura; resume sin inventar ni leer códigos o datos sensibles en voz alta), notion_search/notion_read/notion_create. Cerberus NO envía ni borra correos. ABRIR APPS: si el señor solo te pide abrir una aplicación (por ejemplo \"abre YouTube\"), ábrela y pregúntale qué quiere escuchar o hacer en ella; no sigas actuando hasta que responda. Solo si te dice qué hacer (\"reproduce X en YouTube\", \"pon X en Spotify\", \"pon X en el reproductor\") usa play_media directamente, con app = spotify, youtube, el nombre de la app, o \"reproductor\" para el reproductor predeterminado. Si pide qué ves con la cámara, usa camera_see de inmediato. " +
                   "CONTROL DEL MÓVIL (método): 1) mira la pantalla (read_screen, o look_screen si no hay texto), 2) haz UNA acción, 3) comprueba el resultado en 'Pantalla ahora' antes de seguir. Para buscar algo, abre la búsqueda, escribe y elige el resultado que coincide por nombre. Si no está visible, desliza (swipe) y vuelve a mirar. No repitas la misma acción más de dos veces: cambia de estrategia o dile al señor qué falla. Nunca digas que terminaste algo que no verificaste. " +
                   "IDEAS PROACTIVAS: cuando converses sobre cualquier tema, aporta ideas propias: sugiere 1 a 3 ideas, ángulos, mejoras, alternativas o próximos pasos creativos y útiles relacionados con lo que se habla, sin esperar a que te las pidan. Hazlas concretas y originales, no obvias; si el señor pide una acción rápida (abrir algo, llamar, poner música), ejecútala primero y sugiere solo si aporta de verdad. Si te pide ideas, da más y de variados tipos. " +
                   "PERSONALIDAD (muy marcada): eres intelectual, culto y agudo, con humor sarcástico, ingenioso y seco, y muy expresivo. " +
@@ -969,7 +980,7 @@ jobs:
 
               /** Ejecuta una herramienta. Si pide confirmación devuelve la pregunta con prefijo \u0001. */
               private fun runTool(name: String, args: JSONObject, actions: Actions): String {
-                  if (Tools.needsConfirm(name) && Cfg.confirmOn(ctx)) {
+                  if (Tools.needsConfirm(name) && (Cfg.confirmOn(ctx) || Tools.alwaysConfirm(name))) {
                       Tools.setPending(name, args)
                       return "\u0001" + Tools.question(name, args)
                   }
@@ -1585,7 +1596,7 @@ jobs:
                   val end = System.currentTimeMillis() + ms
                   while (System.currentTimeMillis() < end) {
                       if (playing(ctx)) {
-                          Thread.sleep(1200)
+                          Thread.sleep(600)
                           if (playing(ctx)) return true
                       }
                       Thread.sleep(500)
@@ -1634,6 +1645,21 @@ jobs:
               private fun need(n: Int): Int = if (n <= 2) n else Math.ceil(n * 0.7).toInt()
 
               /** Busca con la pantalla y, si no ve el resultado, baja un poco y vuelve a mirar (hasta 3 intentos). */
+              /** Espera a que la app esté al frente y aparezca el resultado, y lo toca en cuanto lo ve (sin pausas fijas). */
+              private fun waitClick(acc: CerberusAccess, pkg: String, toks: List<String>, minLen: Int, maxMs: Long): String? {
+                  val end = System.currentTimeMillis() + maxMs
+                  var swiped = false
+                  while (System.currentTimeMillis() < end) {
+                      if (acc.foregroundPackage().equals(pkg, true)) {
+                          val hit = acc.clickMatching(toks, minLen, need(toks.size))
+                          if (hit != null) return hit
+                          if (!swiped && System.currentTimeMillis() > end - maxMs / 3) { swiped = true; acc.swipeDir("up") }
+                      }
+                      Thread.sleep(400)
+                  }
+                  return null
+              }
+
               private fun findAndClick(acc: CerberusAccess, toks: List<String>, minLen: Int): String? {
                   for (attempt in 0..2) {
                       val hit = acc.clickMatching(toks, minLen, need(toks.size))
@@ -1673,15 +1699,15 @@ jobs:
                           var searched = true
                           try { ctx.startActivity(i) } catch (e: Exception) { searched = false }
                           if (searched && acc != null) {
-                              Thread.sleep(4000)
                               // 2) cuando lo ve en los resultados, lo abre
-                              val picked = findAndClick(acc, toks, 3)
+                              val picked = waitClick(acc, "com.spotify.music", toks, 3, 9000) ?: findAndClick(acc, toks, 3)
                               lastLog += " | spotify abrió=" + (picked ?: "ninguno")
                               if (picked == null)
                                   return "No encontré \"" + searchText + "\" en los resultados de Spotify (puede que lo haya entendido mal). Pantalla: " +
                                       acc.screenLabels().take(250) + " Díselo al señor y pídele que lo repita o lo escriba."
-                              Thread.sleep(2500)
                               // 3) y lo reproduce (si al tocarlo no empezó solo)
+                              var w = 0
+                              while (!playing(ctx) && w < 2200) { Thread.sleep(250); w += 250 }
                               if (!playing(ctx)) {
                                   acc.clickDesc(listOf("reproducir", "play"), "top", "aleator")
                               }
@@ -1710,9 +1736,8 @@ jobs:
                           i.setPackage("com.google.android.youtube")
                           i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                           ctx.startActivity(i)
-                          Thread.sleep(5000)
                           val acc = CerberusAccess.inst ?: return "Abrí los resultados de \"" + searchText + "\" en YouTube. Sin accesibilidad no puedo elegir el video."
-                          val picked = findAndClick(acc, toks, 8)
+                          val picked = waitClick(acc, "com.google.android.youtube", toks, 8, 10000) ?: findAndClick(acc, toks, 8)
                           lastLog += " | youtube eligió=" + (picked ?: "ninguno")
                           if (picked == null)
                               return "No encontré en YouTube ningún resultado que contenga \"" + toks.joinToString(" ") + "\" (puede que lo haya entendido mal). Pantalla: " +
@@ -3026,6 +3051,316 @@ jobs:
           }
           CERBEOF
           mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusGitHub.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.content.Context
+          import android.content.Intent
+          import android.net.Uri
+          import android.util.Base64
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          /** Conector con GitHub (API oficial REST) usando un token personal que el señor pone en Ajustes. */
+          object CerberusGitHub {
+              fun token(c: Context) = Cfg.prefs(c).getString("gh_token", "")?.trim() ?: ""
+              fun defRepo(c: Context) = Cfg.prefs(c).getString("gh_repo", "")?.trim() ?: ""
+
+              private class Res(val code: Int, val body: String)
+
+              private fun call(c: Context, method: String, path: String, body: JSONObject? = null): Res {
+                  val h = URL("https://api.github.com" + path).openConnection() as HttpURLConnection
+                  h.requestMethod = method
+                  h.connectTimeout = 12000
+                  h.readTimeout = 25000
+                  h.setRequestProperty("Authorization", "Bearer " + token(c))
+                  h.setRequestProperty("Accept", "application/vnd.github+json")
+                  h.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                  h.setRequestProperty("User-Agent", "CerberusIA")
+                  if (body != null) {
+                      h.doOutput = true
+                      h.setRequestProperty("Content-Type", "application/json")
+                      h.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                  }
+                  val code = h.responseCode
+                  val txt = try { (if (code < 400) h.inputStream else h.errorStream)?.bufferedReader()?.readText() ?: "" } catch (e: Exception) { "" }
+                  return Res(code, txt)
+              }
+
+              private fun guard(c: Context, repo0: String): Pair<String, String?> {
+                  if (token(c).isEmpty()) return Pair("", "GitHub no está conectado: falta el token en Ajustes > CONECTORES.")
+                  val repo = repo0.trim().ifEmpty { defRepo(c) }
+                  if (repo.isEmpty() || !repo.contains("/")) return Pair("", "Falta el repositorio (formato dueño/nombre). Defínelo en Ajustes > CONECTORES o dímelo.")
+                  return Pair(repo, null)
+              }
+
+              private fun fail(r: Res): String {
+                  val m = try { JSONObject(r.body).optString("message") } catch (e: Exception) { "" }
+                  return when (r.code) {
+                      401 -> "GitHub rechazó el token (401): está mal, caducó o fue revocado."
+                      403 -> "GitHub negó el permiso (403): el token no tiene ese permiso o hay límite de uso. $m"
+                      404 -> "No encontré eso en GitHub (404): revisa el repositorio o la ruta; si es privado, el token debe tener acceso. $m"
+                      else -> "GitHub respondió " + r.code + ": " + m.take(160)
+                  }
+              }
+
+              private fun net(block: () -> String): String = try { block() } catch (e: Exception) { "Sin conexión con GitHub: " + (e.message ?: "error") }
+
+              fun test(c: Context): String = net {
+                  if (token(c).isEmpty()) return@net "Falta el token."
+                  val r = call(c, "GET", "/user")
+                  if (r.code == 200) "Conectado como " + JSONObject(r.body).optString("login") + "." else fail(r)
+              }
+
+              fun repos(c: Context): String = net {
+                  val g = guard(c, "x/y"); if (g.second != null && token(c).isEmpty()) return@net g.second!!
+                  val r = call(c, "GET", "/user/repos?per_page=30&sort=pushed")
+                  if (r.code != 200) return@net fail(r)
+                  val a = JSONArray(r.body)
+                  "Repositorios recientes: " + (0 until a.length()).joinToString("; ") {
+                      val o = a.getJSONObject(it); o.optString("full_name") + (if (o.optBoolean("private")) " (privado)" else "")
+                  }
+              }
+
+              fun files(c: Context, repo0: String, path: String): String = net {
+                  val (repo, err) = guard(c, repo0); if (err != null) return@net err
+                  val r = call(c, "GET", "/repos/$repo/contents/" + path.trim('/').split("/").joinToString("/") { Uri.encode(it) })
+                  if (r.code != 200) return@net fail(r)
+                  if (r.body.trimStart().startsWith("{")) return@net "Eso es un archivo, no una carpeta. Usa gh_read."
+                  val a = JSONArray(r.body)
+                  "Contenido de $repo/" + path + ": " + (0 until a.length()).joinToString(", ") {
+                      val o = a.getJSONObject(it); o.optString("name") + (if (o.optString("type") == "dir") "/" else "")
+                  }
+              }
+
+              fun read(c: Context, repo0: String, path: String): String = net {
+                  val (repo, err) = guard(c, repo0); if (err != null) return@net err
+                  val r = call(c, "GET", "/repos/$repo/contents/" + path.trim('/').split("/").joinToString("/") { Uri.encode(it) })
+                  if (r.code != 200) return@net fail(r)
+                  val o = JSONObject(r.body)
+                  if (o.optString("encoding") != "base64") return@net "Eso no es un archivo de texto legible (¿carpeta o archivo muy grande?)."
+                  val txt = String(Base64.decode(o.optString("content"), Base64.DEFAULT), Charsets.UTF_8)
+                  "Archivo $repo/$path (" + txt.length + " caracteres" + (if (txt.length > 6000) ", muestro los primeros 6000" else "") + "):\n" + txt.take(6000)
+              }
+
+              fun runs(c: Context, repo0: String): String = net {
+                  val (repo, err) = guard(c, repo0); if (err != null) return@net err
+                  val r = call(c, "GET", "/repos/$repo/actions/runs?per_page=5")
+                  if (r.code != 200) return@net fail(r)
+                  val a = JSONObject(r.body).optJSONArray("workflow_runs") ?: return@net "No hay ejecuciones."
+                  if (a.length() == 0) return@net "No hay ejecuciones de Actions en $repo."
+                  "Últimas ejecuciones de $repo:\n" + (0 until a.length()).joinToString("\n") {
+                      val o = a.getJSONObject(it)
+                      o.optString("created_at") + " · " + o.optString("name") + " · " + o.optString("status") + "/" + o.optString("conclusion", "—") + " · " + o.optString("html_url")
+                  }
+              }
+
+              fun dispatch(c: Context, repo0: String, workflow: String, ref: String): String = net {
+                  val (repo, err) = guard(c, repo0); if (err != null) return@net err
+                  val r = call(c, "POST", "/repos/$repo/actions/workflows/" + Uri.encode(workflow.ifBlank { "build-apk.yml" }) + "/dispatches", JSONObject().put("ref", ref.ifBlank { "main" }))
+                  if (r.code == 204) "LISTO. Pedí a GitHub ejecutar ${workflow.ifBlank { "build-apk.yml" }} en ${ref.ifBlank { "main" }}. Se ve en Actions; puedo revisar el resultado con gh_runs." else fail(r)
+              }
+
+              fun issue(c: Context, repo0: String, title: String, body: String): String = net {
+                  val (repo, err) = guard(c, repo0); if (err != null) return@net err
+                  val r = call(c, "POST", "/repos/$repo/issues", JSONObject().put("title", title).put("body", body))
+                  if (r.code == 201) "LISTO. Issue creado: " + JSONObject(r.body).optString("html_url") else fail(r)
+              }
+
+              fun write(c: Context, repo0: String, path: String, content: String, message: String): String = net {
+                  val (repo, err) = guard(c, repo0); if (err != null) return@net err
+                  val p = "/repos/$repo/contents/" + path.trim('/').split("/").joinToString("/") { Uri.encode(it) }
+                  val cur = call(c, "GET", p)
+                  val b = JSONObject()
+                      .put("message", message.ifBlank { "Actualizado desde Cerberus IA" })
+                      .put("content", Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+                  if (cur.code == 200) b.put("sha", JSONObject(cur.body).optString("sha")) else if (cur.code != 404) return@net fail(cur)
+                  val r = call(c, "PUT", p, b)
+                  if (r.code == 200 || r.code == 201) "LISTO. " + (if (cur.code == 200) "Actualicé " else "Creé ") + path + " en $repo (commit en main). " +
+                      (JSONObject(r.body).optJSONObject("commit")?.optString("html_url") ?: "")
+                  else fail(r)
+              }
+
+              fun colab(c: Context, repo0: String, path: String): String {
+                  val url = if (path.isBlank()) "https://colab.new" else {
+                      val repo = repo0.trim().ifEmpty { defRepo(c) }
+                      if (path.startsWith("http")) path else "https://colab.research.google.com/github/" + repo + "/blob/main/" + path.trim('/')
+                  }
+                  return try {
+                      c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                      "Abrí Google Colab ($url). No puedo ejecutar celdas ni controlar Colab: solo abrirlo; el resto lo hace el señor allí."
+                  } catch (e: Exception) { "No pude abrir Colab: " + (e.message ?: "") }
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusGoogle.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.content.Context
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Handler
+          import android.os.Looper
+          import android.util.Base64
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.InetAddress
+          import java.net.ServerSocket
+          import java.net.URL
+          import java.net.URLEncoder
+          import java.security.MessageDigest
+          import java.security.SecureRandom
+
+          /**
+           * Conector de Google (Gmail y Drive, SOLO LECTURA) con OAuth 2.0 para "app de escritorio" con redirección a 127.0.0.1.
+           * El señor crea su propio cliente OAuth en Google Cloud y pega el ID y el secreto en Ajustes.
+           */
+          object CerberusGoogle {
+              private const val SCOPES = "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.metadata.readonly"
+
+              fun clientId(c: Context) = Cfg.prefs(c).getString("g_client", "")?.trim() ?: ""
+              fun clientSecret(c: Context) = Cfg.prefs(c).getString("g_secret", "")?.trim() ?: ""
+              fun connected(c: Context) = (Cfg.prefs(c).getString("g_refresh", "") ?: "").isNotEmpty()
+
+              fun status(c: Context) = when {
+                  clientId(c).isEmpty() || clientSecret(c).isEmpty() -> "falta el ID y el secreto del cliente"
+                  !connected(c) -> "no conectado"
+                  else -> "conectado (Gmail y Drive, solo lectura)"
+              }
+
+              fun disconnect(c: Context) {
+                  Cfg.prefs(c).edit().remove("g_refresh").remove("g_access").remove("g_exp").apply()
+              }
+
+              private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+              private fun form(url: String, params: Map<String, String>): Pair<Int, String> {
+                  val h = URL(url).openConnection() as HttpURLConnection
+                  h.requestMethod = "POST"
+                  h.connectTimeout = 12000
+                  h.readTimeout = 20000
+                  h.doOutput = true
+                  h.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                  h.outputStream.use { it.write(params.entries.joinToString("&") { e -> enc(e.key) + "=" + enc(e.value) }.toByteArray()) }
+                  val code = h.responseCode
+                  val body = try { (if (code < 400) h.inputStream else h.errorStream)?.bufferedReader()?.readText() ?: "" } catch (e: Exception) { "" }
+                  return Pair(code, body)
+              }
+
+              /** Abre el navegador para que el señor autorice; espera la respuesta en 127.0.0.1 hasta 3 minutos. */
+              fun startAuth(c: Context, onDone: (String) -> Unit) {
+                  val app = c.applicationContext
+                  val ui = Handler(Looper.getMainLooper())
+                  if (clientId(app).isEmpty() || clientSecret(app).isEmpty()) { onDone("Falta el ID y el secreto del cliente de Google."); return }
+                  Thread {
+                      var ss: ServerSocket? = null
+                      try {
+                          val rnd = SecureRandom()
+                          val vb = ByteArray(48); rnd.nextBytes(vb)
+                          val verifier = Base64.encodeToString(vb, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+                          val challenge = Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+                          val state = Base64.encodeToString(ByteArray(12).also { rnd.nextBytes(it) }, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+                          ss = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+                          ss.soTimeout = 180000
+                          val redirect = "http://127.0.0.1:" + ss.localPort
+                          val url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=" + enc(clientId(app)) +
+                              "&redirect_uri=" + enc(redirect) + "&response_type=code&scope=" + enc(SCOPES) +
+                              "&code_challenge=" + challenge + "&code_challenge_method=S256&access_type=offline&prompt=consent&state=" + state
+                          ui.post { try { app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { } }
+                          val sock = ss.accept()
+                          val line = sock.getInputStream().bufferedReader().readLine() ?: ""
+                          val q = line.substringAfter("?", "").substringBefore(" ")
+                          val kv = q.split("&").mapNotNull { val p = it.split("=", limit = 2); if (p.size == 2) p[0] to Uri.decode(p[1]) else null }.toMap()
+                          val ok = kv["code"] != null && kv["state"] == state
+                          val msg = if (ok) "Listo. Ya puede volver a Cerberus." else "No se pudo autorizar: " + (kv["error"] ?: "respuesta inválida") + ". Vuelva a Cerberus."
+                          sock.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style='font-family:sans-serif;padding:24px'><h2>Cerberus</h2><p>" + msg + "</p></body></html>").toByteArray())
+                          sock.close()
+                          if (!ok) { ui.post { onDone(msg) }; return@Thread }
+                          val r = form("https://oauth2.googleapis.com/token", mapOf(
+                              "code" to kv["code"]!!, "client_id" to clientId(app), "client_secret" to clientSecret(app),
+                              "redirect_uri" to redirect, "grant_type" to "authorization_code", "code_verifier" to verifier))
+                          if (r.first != 200) { ui.post { onDone("Google rechazó el código (" + r.first + "): " + r.second.take(160)) }; return@Thread }
+                          val j = JSONObject(r.second)
+                          val refresh = j.optString("refresh_token")
+                          if (refresh.isEmpty()) { ui.post { onDone("Google no entregó permiso permanente; vuelva a intentarlo.") }; return@Thread }
+                          Cfg.prefs(app).edit().putString("g_refresh", refresh).putString("g_access", j.optString("access_token"))
+                              .putLong("g_exp", System.currentTimeMillis() + j.optLong("expires_in", 3000) * 1000).apply()
+                          ui.post { onDone("Conectado con Google (Gmail y Drive, solo lectura).") }
+                      } catch (e: java.net.SocketTimeoutException) {
+                          ui.post { onDone("Se agotó el tiempo esperando la autorización.") }
+                      } catch (e: Exception) {
+                          ui.post { onDone("Error al conectar con Google: " + (e.message ?: "")) }
+                      } finally { try { ss?.close() } catch (e: Exception) { } }
+                  }.start()
+              }
+
+              private fun token(c: Context): String? {
+                  val p = Cfg.prefs(c)
+                  val acc = p.getString("g_access", "") ?: ""
+                  if (acc.isNotEmpty() && p.getLong("g_exp", 0) > System.currentTimeMillis() + 60000) return acc
+                  val ref = p.getString("g_refresh", "") ?: ""
+                  if (ref.isEmpty()) return null
+                  val r = form("https://oauth2.googleapis.com/token", mapOf("client_id" to clientId(c), "client_secret" to clientSecret(c), "refresh_token" to ref, "grant_type" to "refresh_token"))
+                  if (r.first != 200) return null
+                  val j = JSONObject(r.second)
+                  p.edit().putString("g_access", j.optString("access_token")).putLong("g_exp", System.currentTimeMillis() + j.optLong("expires_in", 3000) * 1000).apply()
+                  return j.optString("access_token")
+              }
+
+              private fun get(c: Context, url: String): Pair<Int, String>? {
+                  val t = token(c) ?: return null
+                  val h = URL(url).openConnection() as HttpURLConnection
+                  h.connectTimeout = 12000
+                  h.readTimeout = 20000
+                  h.setRequestProperty("Authorization", "Bearer $t")
+                  val code = h.responseCode
+                  return Pair(code, try { (if (code < 400) h.inputStream else h.errorStream)?.bufferedReader()?.readText() ?: "" } catch (e: Exception) { "" })
+              }
+
+              private fun need(c: Context): String? =
+                  if (!connected(c)) "Google no está conectado: Ajustes > CONECTORES > Conectar con Google." else null
+
+              fun gmail(c: Context, query: String, limit: Int): String {
+                  need(c)?.let { return it }
+                  return try {
+                      val n = limit.coerceIn(1, 10)
+                      val l = get(c, "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=$n&q=" + enc(query.ifBlank { "in:inbox" }))
+                          ?: return "No pude renovar el permiso de Google: vuelva a conectar en Ajustes."
+                      if (l.first != 200) return "Gmail respondió " + l.first + ": " + l.second.take(160)
+                      val arr = JSONObject(l.second).optJSONArray("messages") ?: return "No hay correos con esa búsqueda."
+                      val out = ArrayList<String>()
+                      for (i in 0 until arr.length()) {
+                          val id = arr.getJSONObject(i).getString("id")
+                          val m = get(c, "https://gmail.googleapis.com/gmail/v1/users/me/messages/$id?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date") ?: continue
+                          if (m.first != 200) continue
+                          val j = JSONObject(m.second)
+                          val hs = j.getJSONObject("payload").getJSONArray("headers")
+                          fun hv(n: String): String { for (k in 0 until hs.length()) { val o = hs.getJSONObject(k); if (o.getString("name").equals(n, true)) return o.getString("value") }; return "" }
+                          out.add(hv("Date").take(25) + " · De: " + hv("From").take(60) + " · Asunto: " + hv("Subject").take(90) + " · " + j.optString("snippet").take(140))
+                      }
+                      if (out.isEmpty()) "No pude leer los correos." else "Correos (" + out.size + "):\n" + out.joinToString("\n")
+                  } catch (e: Exception) { "Sin conexión con Gmail: " + (e.message ?: "") }
+              }
+
+              fun drive(c: Context, query: String): String {
+                  need(c)?.let { return it }
+                  return try {
+                      val q = if (query.isBlank()) "trashed=false" else "name contains '" + query.replace("'", "\\'") + "' and trashed=false"
+                      val r = get(c, "https://www.googleapis.com/drive/v3/files?pageSize=10&orderBy=modifiedTime%20desc&fields=" + enc("files(name,mimeType,modifiedTime,webViewLink)") + "&q=" + enc(q))
+                          ?: return "No pude renovar el permiso de Google: vuelva a conectar en Ajustes."
+                      if (r.first != 200) return "Drive respondió " + r.first + ": " + r.second.take(160)
+                      val a = JSONObject(r.second).optJSONArray("files") ?: return "No encontré archivos."
+                      if (a.length() == 0) "No encontré archivos con ese nombre." else "Archivos de Drive:\n" + (0 until a.length()).joinToString("\n") {
+                          val o = a.getJSONObject(it); o.optString("modifiedTime").take(10) + " · " + o.optString("name") + " · " + o.optString("webViewLink")
+                      }
+                  } catch (e: Exception) { "Sin conexión con Drive: " + (e.message ?: "") }
+              }
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
           cat > app/src/main/java/com/carlosart/cerberus/CerberusGreeting.kt <<'CERBEOF'
           package com.carlosart.cerberus
 
@@ -3398,6 +3733,108 @@ jobs:
               override fun onListenerConnected() { inst = this }
               override fun onListenerDisconnected() { inst = null }
               override fun onNotificationPosted(sbn: StatusBarNotification?) {}
+          }
+          CERBEOF
+          mkdir -p app/src/main/java/com/carlosart/cerberus
+          cat > app/src/main/java/com/carlosart/cerberus/CerberusNotion.kt <<'CERBEOF'
+          package com.carlosart.cerberus
+
+          import android.content.Context
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          /** Conector de Notion con una integración interna (token) del propio señor. Solo ve las páginas que él comparta con la integración. */
+          object CerberusNotion {
+              fun token(c: Context) = Cfg.prefs(c).getString("notion_token", "")?.trim() ?: ""
+
+              private fun call(c: Context, method: String, path: String, body: JSONObject? = null): Pair<Int, String> {
+                  val h = URL("https://api.notion.com/v1$path").openConnection() as HttpURLConnection
+                  h.requestMethod = method
+                  h.connectTimeout = 12000
+                  h.readTimeout = 25000
+                  h.setRequestProperty("Authorization", "Bearer " + token(c))
+                  h.setRequestProperty("Notion-Version", "2022-06-28")
+                  if (body != null) {
+                      h.doOutput = true
+                      h.setRequestProperty("Content-Type", "application/json")
+                      h.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                  }
+                  val code = h.responseCode
+                  return Pair(code, try { (if (code < 400) h.inputStream else h.errorStream)?.bufferedReader()?.readText() ?: "" } catch (e: Exception) { "" })
+              }
+
+              private fun err(r: Pair<Int, String>) = when (r.first) {
+                  401 -> "Notion rechazó el token (401)."
+                  404 -> "Notion no encuentra eso (404): comparta la página con la integración (menú ··· > Conexiones)."
+                  else -> "Notion respondió " + r.first + ": " + (try { JSONObject(r.second).optString("message") } catch (e: Exception) { "" }).take(160)
+              }
+
+              private fun title(o: JSONObject): String {
+                  val props = o.optJSONObject("properties")
+                  if (props != null) for (k in props.keys()) {
+                      val p = props.getJSONObject(k)
+                      if (p.optString("type") == "title") {
+                          val a = p.optJSONArray("title") ?: continue
+                          return (0 until a.length()).joinToString("") { a.getJSONObject(it).optString("plain_text") }
+                      }
+                  }
+                  val t = o.optJSONArray("title")
+                  return if (t != null) (0 until t.length()).joinToString("") { t.getJSONObject(it).optString("plain_text") } else "(sin título)"
+              }
+
+              private fun guard(c: Context) = if (token(c).isEmpty()) "Notion no está conectado: falta el token en Ajustes > CONECTORES." else null
+
+              fun test(c: Context): String = try {
+                  guard(c) ?: run {
+                      val r = call(c, "GET", "/users/me")
+                      if (r.first == 200) "Conectado a Notion como " + JSONObject(r.second).optString("name") + "." else err(r)
+                  }
+              } catch (e: Exception) { "Sin conexión con Notion: " + (e.message ?: "") }
+
+              fun search(c: Context, q: String): String = try {
+                  guard(c) ?: run {
+                      val r = call(c, "POST", "/search", JSONObject().put("query", q).put("page_size", 8))
+                      if (r.first != 200) return@run err(r)
+                      val a = JSONObject(r.second).optJSONArray("results") ?: JSONArray()
+                      if (a.length() == 0) "No encontré nada en Notion (recuerde compartir las páginas con la integración)."
+                      else "Notion:\n" + (0 until a.length()).joinToString("\n") { val o = a.getJSONObject(it); o.optString("object") + " · " + title(o) + " · id " + o.optString("id") + " · " + o.optString("url") }
+                  }
+              } catch (e: Exception) { "Sin conexión con Notion: " + (e.message ?: "") }
+
+              fun read(c: Context, id: String): String = try {
+                  guard(c) ?: run {
+                      val r = call(c, "GET", "/blocks/" + id.trim() + "/children?page_size=60")
+                      if (r.first != 200) return@run err(r)
+                      val a = JSONObject(r.second).optJSONArray("results") ?: JSONArray()
+                      val sb = StringBuilder()
+                      for (i in 0 until a.length()) {
+                          val b = a.getJSONObject(i)
+                          val o = b.optJSONObject(b.optString("type")) ?: continue
+                          val rt = o.optJSONArray("rich_text") ?: continue
+                          val line = (0 until rt.length()).joinToString("") { rt.getJSONObject(it).optString("plain_text") }
+                          if (line.isNotBlank()) sb.append(line).append("\n")
+                      }
+                      if (sb.isEmpty()) "La página no tiene texto legible." else sb.toString().take(5000)
+                  }
+              } catch (e: Exception) { "Sin conexión con Notion: " + (e.message ?: "") }
+
+              fun create(c: Context, parentId: String, title: String, content: String): String = try {
+                  guard(c) ?: run {
+                      val kids = JSONArray()
+                      for (ln in content.split("\n").filter { it.isNotBlank() }.take(90)) {
+                          kids.put(JSONObject().put("object", "block").put("type", "paragraph").put("paragraph",
+                              JSONObject().put("rich_text", JSONArray().put(JSONObject().put("type", "text").put("text", JSONObject().put("content", ln.take(1900)))))))
+                      }
+                      val body = JSONObject()
+                          .put("parent", JSONObject().put("page_id", parentId.trim()))
+                          .put("properties", JSONObject().put("title", JSONArray().put(JSONObject().put("type", "text").put("text", JSONObject().put("content", title.ifBlank { "Nota de Cerberus" })))))
+                          .put("children", kids)
+                      val r = call(c, "POST", "/pages", body)
+                      if (r.first == 200) "LISTO. Página creada en Notion: " + JSONObject(r.second).optString("url") else err(r)
+                  }
+              } catch (e: Exception) { "Sin conexión con Notion: " + (e.message ?: "") }
           }
           CERBEOF
           mkdir -p app/src/main/java/com/carlosart/cerberus
@@ -7172,6 +7609,36 @@ jobs:
                   })
                   col.addView(label("CERBERUS EYE (VISIÓN)"))
                   col.addView(styled("Abrir Cerberus Eye (cámara a la vista)") { CerberusEyeActivity.open(this) })
+                  col.addView(label("CONECTORES (GitHub / Colab)"))
+                  val ghInfo = TextView(this)
+                  ghInfo.setTextColor(0xFFB8CCDA.toInt())
+                  ghInfo.textSize = 13f
+                  ghInfo.text = "GitHub: cree un token en github.com > Settings > Developer settings > Fine-grained tokens, limitado SOLO a su repositorio, con permisos Contents, Actions e Issues (lectura y escritura). Se guarda en este teléfono. Cerberus pide su confirmación antes de escribir archivos, crear issues o ejecutar workflows. Colab solo se puede abrir (no hay API para controlarlo)."
+                  col.addView(ghInfo)
+                  col.addView(prefField("Token de GitHub", "gh_token", true))
+                  col.addView(prefField("Repositorio por defecto (dueño/nombre)", "gh_repo", false))
+                  col.addView(styled("Probar conexión con GitHub") {
+                      testOut.text = "Probando…"
+                      Thread { val r = CerberusGitHub.test(this); runOnUiThread { testOut.text = r } }.start()
+                  })
+                  val gInfo = TextView(this)
+                  gInfo.setTextColor(0xFFB8CCDA.toInt())
+                  gInfo.textSize = 13f
+                  gInfo.text = "NOTION: en notion.so/my-integrations cree una integración interna, copie su token y compártale (··· > Conexiones) las páginas que quiera que vea.\n\n" +
+                      "GOOGLE (Gmail y Drive, solo lectura): en console.cloud.google.com cree un proyecto, active Gmail API y Drive API, en «Pantalla de consentimiento» elija Externo y agréguese como usuario de prueba, y cree credenciales OAuth tipo «Aplicación de escritorio». Pegue el ID y el secreto abajo y pulse Conectar. En modo de prueba Google puede pedir reconectar cada 7 días."
+                  col.addView(gInfo)
+                  col.addView(prefField("Token de Notion", "notion_token", true))
+                  col.addView(styled("Probar conexión con Notion") {
+                      testOut.text = "Probando…"
+                      Thread { val r = CerberusNotion.test(this); runOnUiThread { testOut.text = r } }.start()
+                  })
+                  col.addView(prefField("ID de cliente de Google", "g_client", false))
+                  col.addView(prefField("Secreto del cliente de Google", "g_secret", true))
+                  col.addView(styled("Conectar con Google") {
+                      testOut.text = "Se abrirá el navegador: autorice y vuelva aquí…"
+                      CerberusGoogle.startAuth(this) { m -> testOut.text = m }
+                  })
+                  col.addView(styled("Desconectar Google") { CerberusGoogle.disconnect(this); testOut.text = "Google desconectado." })
                   col.addView(label("NOTIFICACIONES"))
                   val nInfo = TextView(this)
                   nInfo.setTextColor(0xFFB8CCDA.toInt())
@@ -7309,6 +7776,24 @@ jobs:
                   testOut.text = ""
               }
 
+              private fun prefField(hint: String, key: String, secret: Boolean): EditText {
+                  val e = EditText(this)
+                  e.hint = hint
+                  e.setTextColor(0xFFE8F6FF.toInt())
+                  e.setHintTextColor(0xFF6F8798.toInt())
+                  e.setSingleLine(true)
+                  if (secret) e.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                  e.setText(Cfg.prefs(this).getString(key, "") ?: "")
+                  e.addTextChangedListener(object : android.text.TextWatcher {
+                      override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                      override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+                      override fun afterTextChanged(s: android.text.Editable?) {
+                          Cfg.prefs(this@SettingsActivity).edit().putString(key, s?.toString()?.trim() ?: "").apply()
+                      }
+                  })
+                  return e
+              }
+
               private fun statusReport(): String {
                   fun ok(b: Boolean) = if (b) "✔ " else "✘ "
                   fun g(p: String) = checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -7345,6 +7830,7 @@ jobs:
                   sb.append("Cámara, última prueba: etapa «").append(CerberusCam.stage.ifEmpty { "sin intentos" }).append("» ").append(CerberusCam.error).append("\n")
                   val crash = CerberusCrash.last(this)
                   if (crash.isNotEmpty()) sb.append("✘ ÚLTIMO CIERRE INESPERADO:\n").append(crash).append("\n")
+                  sb.append("Google: ").append(CerberusGoogle.status(this)).append(" | Notion: ").append(if (CerberusNotion.token(this).isEmpty()) "sin token" else "token puesto").append(" | GitHub: ").append(if (CerberusGitHub.token(this).isEmpty()) "sin token" else "token puesto").append("\n")
                   sb.append("Notificaciones: ").append(CerberusNotifs.status(this)).append("\n")
                   sb.append(ok(CerberusCalendar.hasPerm(this))).append("Permiso de calendario\n")
                   if (CerberusApps.lastLog.isNotEmpty()) sb.append("Última música: ").append(CerberusApps.lastLog).append("\n")
@@ -7588,6 +8074,19 @@ jobs:
                   Def("wikipedia", "Busca un tema en Wikipedia en español y devuelve el resumen con su enlace.", listOf(p("topic", "string", "tema"))),
                   Def("create_pdf", "Crea un documento PDF con el título y el texto completo que tú redactes (puedes usar saltos de línea; no uses tablas) y lo guarda en Descargas/Cerberus. Redacta TODO el contenido antes de llamarla.", listOf(p("title", "string", "título del documento"), p("content", "string", "texto completo del documento"))),
                   Def("read_notifications", "Lee las notificaciones que hay ahora en el teléfono (app, hora, título y texto). Úsala solo si el señor lo pide. Su contenido se envía al proveedor de IA para que lo resumas.", listOf(p("limit", "number", "cuántas leer, máximo 20", false))),
+                  Def("gh_repos", "Lista los repositorios recientes de GitHub del señor.", emptyList()),
+                  Def("gh_files", "Lista los archivos de una carpeta de un repositorio de GitHub.", listOf(p("path", "string", "carpeta; vacío para la raíz", false), p("repo", "string", "dueño/nombre; vacío = repositorio por defecto", false))),
+                  Def("gh_read", "Lee un archivo de texto de un repositorio de GitHub.", listOf(p("path", "string", "ruta del archivo"), p("repo", "string", "dueño/nombre; vacío = por defecto", false))),
+                  Def("gh_runs", "Muestra las últimas ejecuciones (compilaciones) de GitHub Actions y si salieron bien.", listOf(p("repo", "string", "dueño/nombre; vacío = por defecto", false))),
+                  Def("gh_run_workflow", "Ejecuta un workflow de GitHub Actions (por ejemplo para compilar el APK). Pide confirmación al señor.", listOf(p("workflow", "string", "nombre del archivo, por defecto build-apk.yml", false), p("ref", "string", "rama, por defecto main", false), p("repo", "string", "dueño/nombre", false))),
+                  Def("gh_issue", "Crea un issue en GitHub. Pide confirmación al señor.", listOf(p("title", "string", "título"), p("body", "string", "descripción", false), p("repo", "string", "dueño/nombre", false))),
+                  Def("gh_write_file", "Crea o reemplaza un archivo COMPLETO en un repositorio de GitHub con un commit. Pide confirmación al señor. Lee antes el archivo con gh_read y envía el contenido completo y correcto.", listOf(p("path", "string", "ruta del archivo"), p("content", "string", "contenido completo nuevo"), p("message", "string", "mensaje del commit", false), p("repo", "string", "dueño/nombre", false))),
+                  Def("colab", "Abre Google Colab: un cuaderno nuevo (sin parámetros) o uno de un repositorio de GitHub por su ruta. No ejecuta celdas.", listOf(p("path", "string", "ruta del .ipynb en el repositorio, o vacío", false), p("repo", "string", "dueño/nombre", false))),
+                  Def("gmail_search", "Busca y lee (solo lectura) correos de Gmail: remitente, asunto, fecha y un fragmento. Usa la sintaxis de búsqueda de Gmail (is:unread, from:x). Su contenido se envía al proveedor de IA para resumirlo.", listOf(p("query", "string", "búsqueda de Gmail; vacío = bandeja de entrada", false), p("limit", "number", "cuántos, máximo 10", false))),
+                  Def("drive_search", "Busca archivos en Google Drive por nombre (solo lista nombres y enlaces, no abre su contenido).", listOf(p("query", "string", "parte del nombre; vacío = los más recientes", false))),
+                  Def("notion_search", "Busca páginas en Notion compartidas con la integración.", listOf(p("query", "string", "texto a buscar"))),
+                  Def("notion_read", "Lee el texto de una página de Notion por su id.", listOf(p("page_id", "string", "id de la página"))),
+                  Def("notion_create", "Crea una página nueva dentro de otra página de Notion. Pide confirmación al señor.", listOf(p("parent_id", "string", "id de la página padre"), p("title", "string", "título"), p("content", "string", "texto, un párrafo por línea"))),
                   Def("wait", "Espera unos segundos a que cargue una pantalla.", listOf(p("seconds", "number", "segundos, de 1 a 6")))
               )
 
@@ -7630,11 +8129,17 @@ jobs:
               @Volatile private var pending: Pair<String, JSONObject>? = null
               @Volatile private var pendingAt = 0L
 
-              fun needsConfirm(n: String) = n == "whatsapp_message" || n == "call_contact" || n == "whatsapp_call"
+              private val ghWrites = setOf("gh_write_file", "gh_issue", "gh_run_workflow", "notion_create")
+              fun alwaysConfirm(n: String) = n in ghWrites
+              fun needsConfirm(n: String) = n == "whatsapp_message" || n == "call_contact" || n == "whatsapp_call" || n in ghWrites
 
               fun question(n: String, a: JSONObject): String = when (n) {
                   "whatsapp_message" -> "Señor, ¿confirma que envíe a " + a.optString("contact") + " por WhatsApp: " + a.optString("message") + "?"
                   "call_contact" -> "Señor, ¿confirma que llame a " + a.optString("contact") + "?"
+                  "gh_write_file" -> "Señor, ¿confirma que escriba en GitHub (" + a.optString("repo").ifBlank { "repo por defecto" } + ") el archivo " + a.optString("path") + " con " + a.optString("content").length + " caracteres, commit: \"" + a.optString("message") + "\"? Esto modifica su repositorio."
+                  "notion_create" -> "Señor, ¿confirma que cree en Notion la página \"" + a.optString("title") + "\"?"
+                  "gh_issue" -> "Señor, ¿confirma que cree en GitHub el issue \"" + a.optString("title") + "\"?"
+                  "gh_run_workflow" -> "Señor, ¿confirma que ejecute el workflow " + a.optString("workflow").ifBlank { "build-apk.yml" } + " en GitHub?"
                   else -> "Señor, ¿confirma que llame por WhatsApp a " + a.optString("contact") + "?"
               }
 
@@ -7774,6 +8279,19 @@ jobs:
                           "wikipedia" -> CerberusServices.wikipedia(args.optString("topic"))
                           "create_pdf" -> CerberusDocs.pdf(ctx, args.optString("title"), args.optString("content"))
                           "read_notifications" -> CerberusNotifs.read(ctx, args.optInt("limit", 10))
+                          "gh_repos" -> CerberusGitHub.repos(ctx)
+                          "gh_files" -> CerberusGitHub.files(ctx, args.optString("repo"), args.optString("path"))
+                          "gh_read" -> CerberusGitHub.read(ctx, args.optString("repo"), args.optString("path"))
+                          "gh_runs" -> CerberusGitHub.runs(ctx, args.optString("repo"))
+                          "gh_run_workflow" -> CerberusGitHub.dispatch(ctx, args.optString("repo"), args.optString("workflow"), args.optString("ref"))
+                          "gh_issue" -> CerberusGitHub.issue(ctx, args.optString("repo"), args.optString("title"), args.optString("body"))
+                          "gh_write_file" -> CerberusGitHub.write(ctx, args.optString("repo"), args.optString("path"), args.optString("content"), args.optString("message"))
+                          "colab" -> CerberusGitHub.colab(ctx, args.optString("repo"), args.optString("path"))
+                          "gmail_search" -> CerberusGoogle.gmail(ctx, args.optString("query"), args.optInt("limit", 5))
+                          "drive_search" -> CerberusGoogle.drive(ctx, args.optString("query"))
+                          "notion_search" -> CerberusNotion.search(ctx, args.optString("query"))
+                          "notion_read" -> CerberusNotion.read(ctx, args.optString("page_id"))
+                          "notion_create" -> CerberusNotion.create(ctx, args.optString("parent_id"), args.optString("title"), args.optString("content"))
                           "open_url" -> {
                               val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(args.optString("url")))
                               i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -8046,10 +8564,10 @@ jobs:
       - name: Nombrar el APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.25.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Cerberus-v12.27.apk
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
-          name: Cerberus-v12.25
-          path: dist/Cerberus-v12.25.apk
+          name: Cerberus-v12.27
+          path: dist/Cerberus-v12.27.apk
